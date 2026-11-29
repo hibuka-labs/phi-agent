@@ -10,6 +10,8 @@
 #![warn(missing_docs)]
 
 pub mod agent;
+#[cfg(feature = "shell")]
+pub mod bg_wake;
 pub mod bridge;
 pub mod cli;
 pub mod config;
@@ -64,8 +66,14 @@ pub use agent_works::multi_agent::{
 // the words. Sunk down from phimint's UI so any multi-agent UI reuses it.
 #[cfg(feature = "multi-agent")]
 pub use agent_works::multi_agent::fan_in::{ChildResultRoute, ChildResultRouter};
+// Background-task wake delivery policy — the bg sibling of the fan-in router
+// above: hold gates / quiet window / report-once / listing composition, so any
+// consumer (TUI or headless) gets finished-task reports without owning the
+// timing. Sunk down from phi-agent-tui's shell (J-a).
 #[cfg(feature = "multi-agent")]
 pub use agent_works::multi_agent::registry::{AgentSnapshot, AgentStatus, RegistrySnapshot, ResultKind};
+#[cfg(feature = "shell")]
+pub use bg_wake::{BgWake, BgWakeGates, BgWakeRouter};
 
 // ── Persistent auto-memory (Phase 9b, feature-gated) ──
 /// Memory configuration for persistent auto-memory: consumer-injected policy

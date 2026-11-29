@@ -1,0 +1,359 @@
+//! Background-task auto-wake: the delivery policy for finished shell tasks.
+//!
+//! The bg sibling of the child fan-in router (`agent-works::multi_agent::fan_in`,
+//! surfaced as [`crate::ChildResultRouter`]): when a turn ends with background
+//! shell tasks still running (spawned via `execute_command` with
+//! `background: true`), the agent must be woken once they finish to fetch the
+//! outputs via `task_output` and report them. Without the wake, the user
+//! stares at "done" while results pile up unread. This module owns the whole
+//! delivery contract — the tracked state, the timing gates, the batch
+//! composition — so headless consumers get the same guarantee a TUI does;
+//! consumers only supply the registry observations and execute the side
+//! effects (inject the synthetic run).
+//!
+//! Delivery policy (mirrors the child fan-in router, same bug class):
+//!
+//! - **Hold** while the agent is mid-turn, or while sub-agents are still
+//!   running. An injection must never land mid-turn — held injections are
+//!   exactly the fan-in injection bug (results not injected → hang).
+//!   Sub-agents in flight would race their fan-in batch.
+//! - **Quiet window, report what is terminal** (J-b, issue #30): the wake
+//!   waits out [`BG_WAKE_QUIET`] anchored on the *newest* unreported terminal
+//!   outcome — each new completion pushes the deadline out (debounce), so a
+//!   completion burst costs one wake — and fires the moment that deadline
+//!   passes and the hold gates above are clear, listing every not-yet-reported
+//!   terminal outcome. A *bounded* sibling still running no longer holds the
+//!   report: a 40-minute tail must not delay a finished sibling's verdict,
+//!   and the tail is reported again when it ends. Indefinite daemons
+//!   (`timeout_ms == 0`) are the limiting case — a server never "finishes",
+//!   so waiting on it would swallow the reports of jobs that did (the hold
+//!   bug this policy replaced). The hold postpones a wake; it never restarts
+//!   the window behind one.
+//! - **Cancelled is not wake-worthy**: a user-initiated Ctrl+C cancel is
+//!   already surfaced by the status-bar notice; waking the agent to narrate
+//!   it would burn a turn the user never asked for. Done/TimedOut/Error are
+//!   outcomes the agent must know about.
+//! - **Facts before delivery**: the reported flag is flipped before the
+//!   synthetic run is handed to the loop, and every task is reported at most
+//!   once — a later wake (tasks spawned during the report turn) lists only
+//!   the new outcomes.
+//! - **Freshness is the wake's own concern** (issue #29): [`BgWakeRouter::take_wake`]
+//!   observes the registry snapshots before deciding, so a task that just
+//!   went terminal is always part of the *first* wake after its finish —
+//!   batching is decided on fresh state, never on a tick-lagged cache.
+//! - **The wake is self-sufficient** (issue #35): each listing carries the
+//!   task's output tail (≤2KB, UTF-8-safe). The registry entry may already be
+//!   gone (consume-based GC after a `task_output` fetch, or the 30-min
+//!   fallback) — the tracked state keeps the tail and the report debt until
+//!   the wake delivers, so the agent can still report from the tail.
+//!
+//! Consumers: feed [`BgWakeRouter::take_wake`] the registry's
+//! `snapshot_all()` on an idle tick (the registry `watch` channel is the
+//! change signal), pass the delivery gates, and execute the returned
+//! [`BgWake`] (a transcript notice + one synthetic run). Call
+//! [`BgWakeRouter::observe`] between wakes to keep [`BgWakeRouter::owes_report`]
+//! fresh for display layers that must not drop a row still owing a report.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use phi_kernel_tools::background_shell::{BackgroundTaskSnapshot, BackgroundTaskStatus, tail_utf8};
+
+/// Aggregation quiet window (issue #30): after the newest terminal outcome,
+/// wait this long for its siblings before composing the wake. Notification
+/// turns are full-context turns (~185K input tokens at the session's end), so
+/// one wake per completion is a tax — session 20260927_4180845c paid 10 wakes
+/// in 9 minutes for 100–500-char status reports. 15s collapses a completion
+/// burst into one listing while an isolated completion still wakes within the
+/// window of its terminal state.
+pub const BG_WAKE_QUIET: Duration = Duration::from_secs(15);
+
+/// Per-task output tail budget inside one wake (issue #35 AC3). Also the
+/// capture cap when the tracked state snapshots a task's tail at terminal time.
+pub const MAX_TAIL_PER_TASK: usize = 2 * 1024;
+
+/// Total tail budget across one wake; when the batch is wide, the per-task
+/// share shrinks so the synthetic turn stays bounded.
+pub const MAX_TAIL_PER_WAKE: usize = 8 * 1024;
+
+/// Cap for a raw error string embedded in the wake listing (AC: the wake is
+/// bounded — an error message must not balloon the synthetic turn).
+const MAX_ERROR_DESC: usize = 200;
+
+/// In-flight work the wake must not race. The wake holds while either gate is
+/// set — never injected mid-turn, never racing the child fan-in batch. A
+/// bounded background job still running is deliberately *not* a gate (J-b):
+/// the quiet window reports what is terminal and the long tail reports on
+/// its own end.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BgWakeGates {
+    /// A root turn is queued or running — including synthetic turns (the
+    /// status machine counts: a wake composed mid-run must hold too).
+    pub turn_in_flight: bool,
+    /// Sub-agents still running (their fan-in batch may inject).
+    pub sub_agents_running: usize,
+}
+
+impl BgWakeGates {
+    /// Nothing in flight: a headless consumer between turns.
+    pub fn idle() -> Self {
+        Self::default()
+    }
+}
+
+/// One due wake: the transcript notice and the synthetic run input.
+#[derive(Debug, Clone)]
+pub struct BgWake {
+    /// Plumbing line for the transcript / log.
+    pub notice: String,
+    /// Synthetic user input carrying the report listing.
+    pub input: String,
+}
+
+/// Tracked delivery state of one background task — the facts the policy
+/// decides on, kept past registry GC while a report is still owed (issue #35).
+#[derive(Debug, Clone)]
+pub struct BgTaskState {
+    /// Registry task id (`bg_{short_uuid}`).
+    pub id: String,
+    /// The command line as spawned (shown capped in listings).
+    pub command: String,
+    /// Per-call timeout fuse in ms — `0` means the task was launched
+    /// daemon-style (a server runs until it dies; nothing to wait on).
+    pub timeout_ms: u64,
+    /// Last observed status — terminal states are the wake-worthy candidates.
+    pub status: BackgroundTaskStatus,
+    /// Terminal time — the quiet window anchors on the newest of these.
+    /// `None` on a terminal state means undated (test constructs only;
+    /// production stamps every terminal transition) and counts as already
+    /// past the window: the window may delay a wake, never lose one.
+    pub finished_at: Option<Instant>,
+    /// Last ≤2KB of combined output, captured at the terminal transition.
+    /// The wake is self-sufficient with it: even if the registry entry is
+    /// GC'd (consume-based, or the 30-min fallback), the agent can still
+    /// report from this tail (issue #35).
+    pub output_tail: String,
+    /// Whether `task_output` already returned this task's terminal output.
+    /// Consumed tasks say so in the listing — the tail *is* the report source.
+    pub consumed: bool,
+    /// Reported-at-most-once bookkeeping (issue #29): flipped *before* the
+    /// synthetic run is handed over, so a crash between the two steps loses
+    /// a report, never duplicates one. Private: the invariant is the
+    /// router's, not each consumer's to uphold.
+    reported: bool,
+}
+
+/// The background-task wake router: owns the tracked state and the whole
+/// delivery policy (hold gates, quiet window, batch selection, report-once,
+/// composition). See the module docs for the policy and its bug lineage.
+#[derive(Debug, Default)]
+pub struct BgWakeRouter {
+    tasks: BTreeMap<String, BgTaskState>,
+}
+
+impl BgWakeRouter {
+    /// A router with no tracked state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Ingest one registry observation (`BackgroundTaskRegistry::snapshot_all`).
+    ///
+    /// Idempotent; called internally by [`Self::take_wake`] so the decision
+    /// always runs on fresh state (issue #29). Call it directly between wakes
+    /// to keep [`Self::owes_report`] current for display layers. Tracks each
+    /// new task, captures its output tail at the terminal transition (once),
+    /// and reconciles retention: an entry absent from the observation is
+    /// forgotten only when it owes no report (`reported` or not wake-worthy) —
+    /// a wake-worthy unreported outcome is kept past registry GC until its
+    /// wake delivers (issue #35).
+    pub fn observe(&mut self, snapshots: &[BackgroundTaskSnapshot]) {
+        let live: std::collections::HashSet<&str> = snapshots.iter().map(|s| s.id.as_str()).collect();
+
+        for snap in snapshots {
+            let state = self.tasks.entry(snap.id.clone()).or_insert_with(|| BgTaskState {
+                id: snap.id.clone(),
+                command: snap.command.clone(),
+                timeout_ms: snap.timeout_ms,
+                status: BackgroundTaskStatus::Running,
+                finished_at: None,
+                output_tail: String::new(),
+                consumed: snap.consumed,
+                reported: false,
+            });
+            if state.consumed != snap.consumed {
+                state.consumed = snap.consumed;
+            }
+            if state.status != snap.status {
+                state.status = snap.status.clone();
+                state.finished_at = snap.finished_at;
+                if snap.status != BackgroundTaskStatus::Running {
+                    // First terminal observation: snapshot the output tail so
+                    // the wake can report even after the registry entry is
+                    // GC'd (consume-based) — one capture, not per tick.
+                    state.output_tail = snap.output_tail(MAX_TAIL_PER_TASK);
+                }
+            }
+        }
+
+        // Forgetting is debt-aware: the registry's consume-GC can drop an
+        // entry whose outcome has not been reported yet — the tracked state
+        // keeps it until the wake delivers (issue #29, #35).
+        self.tasks.retain(|id, t| live.contains(id.as_str()) || Self::owes(t));
+    }
+
+    /// Whether this task's outcome still owes the agent a wake report
+    /// (issue #29): a display layer must not reap the row yet — the debt
+    /// rides this state, not the display's copy.
+    pub fn owes_report(&self, id: &str) -> bool {
+        self.tasks.get(id).is_some_and(Self::owes)
+    }
+
+    /// The tracked state of one task, for consumers that mirror facts.
+    pub fn task(&self, id: &str) -> Option<&BgTaskState> {
+        self.tasks.get(id)
+    }
+
+    /// Consume the background-task wake, if one is due.
+    ///
+    /// Observes `snapshots` first (freshness, issue #29), then returns
+    /// `Some(wake)` when the quiet window has stood ([`BG_WAKE_QUIET`],
+    /// issue #30), nothing is in flight (per [`BgWakeGates`]), and at least
+    /// one wake-worthy outcome has not been reported yet. Marks the reported
+    /// flags before returning so a task can never be reported twice; returns
+    /// `None` otherwise (the caller just retries on the next tick — the hold
+    /// postpones a wake, it never drops one).
+    ///
+    /// `now` is the decision clock: the quiet-window deadline is compared
+    /// against it, so tests pin the window without sleeping.
+    pub fn take_wake(
+        &mut self,
+        now: Instant,
+        snapshots: &[BackgroundTaskSnapshot],
+        gates: BgWakeGates,
+    ) -> Option<BgWake> {
+        // Freshness first — even when held, so the tracked state stops
+        // lagging (issue #29).
+        self.observe(snapshots);
+
+        // Hold: an injection must never land mid-turn — including synthetic
+        // turns (issue #29: `running` used to be set only on keyboard submit,
+        // so wakes composed mid-run and queued behind the in-flight run,
+        // arriving alone minutes later). Also hold while sub-agents run, to
+        // race neither the fan-in batch.
+        if gates.turn_in_flight || gates.sub_agents_running > 0 {
+            return None;
+        }
+
+        let ready: Vec<String> =
+            self.tasks.values().filter(|t| !t.reported && is_wake_worthy(&t.status)).map(|t| t.id.clone()).collect();
+        if ready.is_empty() {
+            return None;
+        }
+
+        // Quiet window (issue #30): anchor on the newest terminal outcome so
+        // a sibling finishing mid-window pushes the deadline out — one wake
+        // for the whole burst. An outcome with no `finished_at` counts as
+        // already past the window: the window may delay a wake, never lose
+        // one.
+        if let Some(newest) = ready.iter().filter_map(|id| self.tasks[id].finished_at).max()
+            && now.saturating_duration_since(newest) < BG_WAKE_QUIET
+        {
+            return None;
+        }
+
+        // Facts before delivery: flip the flags before the caller hands the
+        // synthetic run to the agent task, so a crash between the two steps
+        // loses a report, never duplicates one.
+        for id in &ready {
+            if let Some(t) = self.tasks.get_mut(id) {
+                t.reported = true;
+            }
+        }
+
+        let items: Vec<&BgTaskState> = ready.iter().map(|id| &self.tasks[id]).collect();
+        Some(compose_wake(&items))
+    }
+
+    /// Debt predicate: a wake-worthy outcome that has not been reported.
+    fn owes(t: &BgTaskState) -> bool {
+        !t.reported && is_wake_worthy(&t.status)
+    }
+}
+
+/// Whether a terminal task outcome should wake the agent. `Cancelled` is
+/// deliberately absent — see the module docs. `Running` is not an outcome.
+fn is_wake_worthy(status: &BackgroundTaskStatus) -> bool {
+    matches!(status, BackgroundTaskStatus::Done | BackgroundTaskStatus::TimedOut | BackgroundTaskStatus::Error(_))
+}
+
+/// Status suffix for the wake listing: what the agent will learn without
+/// calling `task_output` (so it can prioritize a failed task first).
+fn status_desc(status: &BackgroundTaskStatus) -> String {
+    match status {
+        BackgroundTaskStatus::Done => "done".to_string(),
+        BackgroundTaskStatus::TimedOut => "timed out".to_string(),
+        BackgroundTaskStatus::Cancelled => "cancelled".to_string(),
+        BackgroundTaskStatus::Error(e) => {
+            let trimmed = e.trim();
+            if trimmed.chars().count() <= MAX_ERROR_DESC {
+                format!("error: {trimmed}")
+            } else {
+                let head: String = trimmed.chars().take(MAX_ERROR_DESC).collect();
+                format!("error: {head}…")
+            }
+        },
+        BackgroundTaskStatus::Running => "running".to_string(),
+    }
+}
+
+/// Command for the wake listing, capped so a pathological 4 KB command line
+/// can't blow up the synthetic message.
+fn short_command(command: &str) -> String {
+    const MAX: usize = 120;
+    let trimmed = command.trim();
+    if trimmed.chars().count() <= MAX {
+        trimmed.to_string()
+    } else {
+        let head: String = trimmed.chars().take(MAX).collect();
+        format!("{head}…")
+    }
+}
+
+/// Notification + synthetic input for one background wake.
+///
+/// Each listing carries its task's output tail (UTF-8-safe, ≤2KB/task and
+/// ≤8KB/wake) so the agent can report even when `task_output` can no longer
+/// fetch the entry (consumed by an earlier fetch, or GC'd past the fallback
+/// TTL). Consumed tasks say so — the tail *is* the report source there.
+fn compose_wake(items: &[&BgTaskState]) -> BgWake {
+    let n = items.len();
+    let notice = format!("{n} background task(s) finished; waking the agent to report");
+    let per_task = MAX_TAIL_PER_TASK.min(MAX_TAIL_PER_WAKE / n.max(1));
+    let listing = items
+        .iter()
+        .map(|t| {
+            let head = format!("- {}: `{}` ({})", t.id, short_command(&t.command), status_desc(&t.status));
+            let tail = tail_utf8(&t.output_tail, per_task);
+            let consumed_note = if t.consumed { " (output already consumed by task_output)" } else { "" };
+            if tail.is_empty() {
+                format!("{head}\n  (no output{consumed_note})")
+            } else {
+                format!("{head}\n  output tail{consumed_note}:\n----\n{tail}\n----")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let input = format!(
+        "[System notice] Background tasks you started have finished ({n}):\n{listing}\n\n\
+         Report to the user first, summarizing from the output tails above. Call \
+         task_output(task_id) for full output if you need it (the task is finished, so \
+         wait=false is enough; if it was reclaimed you get not_found, so trust the tail). \
+         Do not re-run these commands."
+    );
+    BgWake { notice, input }
+}
+
+#[cfg(test)]
+#[path = "bg_wake_tests.rs"]
+mod bg_wake_tests;
