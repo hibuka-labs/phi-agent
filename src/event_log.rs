@@ -102,7 +102,12 @@ pub fn event_to_value(event: &RuntimeEvent) -> serde_json::Value {
         },
         RuntimeEvent::ActionStarted { tool_name, args_json, .. } => {
             let args: serde_json::Value = serde_json::from_str(args_json).unwrap_or(serde_json::Value::Null);
-            serde_json::json!({"type": "tool_call_started", "tool": tool_name, "args": args})
+            let mut value = serde_json::json!({"type": "tool_call_started", "tool": tool_name, "args": args});
+            let args = value["args"].clone();
+            for (key, field) in purpose_audit_fields(&args) {
+                value[key] = field;
+            }
+            value
         },
         RuntimeEvent::ActionFinished { tool_name, summary, denied, .. } => {
             serde_json::json!({"type": "tool_call_finished", "tool": tool_name, "summary": summary, "denied": denied})
@@ -154,6 +159,34 @@ pub fn event_to_jsonl(event: &RuntimeEvent) -> String {
     serde_json::to_string(&value).unwrap_or_else(|_| r#"{"type":"serialize_error"}"#.to_string())
 }
 
+/// The audit keeps the first 200 chars of a declared purpose (C 域 §3.1 §2):
+/// the hard cap is audit-side, execution is never blocked and the args
+/// history is never rewritten (改写即造假).
+const PURPOSE_AUDIT_MAX_CHARS: usize = 200;
+
+/// Purpose audit fields for one tool call: the trimmed declaration plus
+/// honest flags — `purpose_missing` when there is no usable purpose,
+/// `purpose_overlong` when the declaration was cut. Only non-empty strings
+/// count as declared.
+fn purpose_audit_fields(args: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+    let declared = args.get("purpose").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty());
+    match declared {
+        Some(purpose) => {
+            let overlong = purpose.chars().count() > PURPOSE_AUDIT_MAX_CHARS;
+            let trimmed: String = purpose.chars().take(PURPOSE_AUDIT_MAX_CHARS).collect();
+            let mut fields = vec![("purpose".to_string(), serde_json::Value::String(trimmed))];
+            if overlong {
+                fields.push(("purpose_overlong".to_string(), serde_json::Value::Bool(true)));
+            }
+            fields
+        },
+        None => vec![
+            ("purpose".to_string(), serde_json::Value::Null),
+            ("purpose_missing".to_string(), serde_json::Value::Bool(true)),
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +234,57 @@ mod tests {
         assert_eq!(v["type"], "tool_call_started");
         assert_eq!(v["tool"], "shell");
         assert_eq!(v["args"]["cmd"], "ls");
+    }
+
+    // ── purpose audit field (C 域 §3.1) ──
+
+    #[test]
+    fn tool_call_started_records_the_purpose_field() {
+        let v = event_to_value(&RuntimeEvent::ActionStarted {
+            session_id: session_id(),
+            tool_name: "edit_file".into(),
+            args_json: r#"{"path":"a.rs","purpose":"fix the typo"}"#.into(),
+            agent_id: None,
+            trace_id: None,
+        });
+        assert_eq!(v["purpose"], "fix the typo");
+        assert!(
+            v.get("purpose_missing").is_none() && v.get("purpose_overlong").is_none(),
+            "a clean purpose carries no flags: {v}"
+        );
+    }
+
+    #[test]
+    fn tool_call_started_flags_a_missing_purpose() {
+        for args_json in [r#"{"path":"a.rs"}"#, r#"{"purpose":""}"#, r#"{"purpose":7}"#] {
+            let v = event_to_value(&RuntimeEvent::ActionStarted {
+                session_id: session_id(),
+                tool_name: "edit_file".into(),
+                args_json: args_json.into(),
+                agent_id: None,
+                trace_id: None,
+            });
+            assert_eq!(v["purpose_missing"], true, "{args_json} must flag missing");
+            assert_eq!(v["purpose"], serde_json::Value::Null);
+        }
+    }
+
+    #[test]
+    fn tool_call_started_truncates_an_overlong_purpose_but_keeps_history() {
+        let long = "字".repeat(300);
+        let args_json = format!(r#"{{"purpose":"{long}"}}"#);
+        let v = event_to_value(&RuntimeEvent::ActionStarted {
+            session_id: session_id(),
+            tool_name: "write_file".into(),
+            args_json: args_json.clone(),
+            agent_id: None,
+            trace_id: None,
+        });
+        assert_eq!(v["purpose"].as_str().unwrap().chars().count(), 200, "the audit field stores the first 200 chars");
+        assert_eq!(v["purpose_overlong"], true);
+        // The model's own history is not rewritten — the full purpose stays
+        // in args (改写即造假).
+        assert_eq!(v["args"]["purpose"].as_str().unwrap().chars().count(), 300, "args must keep the full purpose");
     }
 
     #[test]
