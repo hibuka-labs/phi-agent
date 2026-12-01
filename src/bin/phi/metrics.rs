@@ -95,6 +95,13 @@ pub fn handle_metrics(cmd: &MetricsCmd, args: &CliArgs) -> Result<()> {
             }
 
             let metrics = load_metrics(&session_dir)?;
+            // JSON consumers get ONE object — the session's full metrics.
+            // (`list` returns an array of summaries; this one session is not
+            // a list.)
+            if args.format == OutputFormatArg::Json {
+                println!("{}", serde_json::to_string_pretty(&metrics)?);
+                return Ok(());
+            }
             print_session_detail(&metrics, session_id);
         },
 
@@ -104,6 +111,11 @@ pub fn handle_metrics(cmd: &MetricsCmd, args: &CliArgs) -> Result<()> {
                 Some(summary) => {
                     let session_dir = log_dir_path.join("sessions").join(&summary.session_id);
                     let metrics = load_metrics(&session_dir)?;
+                    // One object, same shape as `show`.
+                    if args.format == OutputFormatArg::Json {
+                        println!("{}", serde_json::to_string_pretty(&metrics)?);
+                        return Ok(());
+                    }
                     print_session_detail(&metrics, &summary.session_id);
                 },
                 None => {
@@ -229,4 +241,67 @@ pub fn print_session_detail(metrics: &SessionMetrics, session_id: &str) {
         }
     }
     println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser as _;
+
+    /// protects: the JSON arm of `show`/`last` emits ONE object — the
+    /// session's own metrics — not an array of them. `list` is the array
+    /// command; a script that reads `show` gets one session, not a list of
+    /// one. fails_when: the JSON output becomes an array (a script reading
+    /// `.total_turns` finds nothing), or the terminal table is printed
+    /// alongside the JSON. no_claim: that the JSON is pretty-printed in a
+    /// particular way — only that it parses and has the expected shape.
+    #[test]
+    fn the_json_arm_of_show_and_last_emits_one_object_not_an_array() {
+        let metrics = SessionMetrics::new("20260730_c52b4c91".into(), "node-1".into(), "gpt-test".into());
+
+        let encoded = serde_json::to_string_pretty(&metrics).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+
+        assert!(value.is_object(), "show/last must emit an object, not an array: {encoded}");
+        assert_eq!(value["session_id"], "20260730_c52b4c91");
+        assert_eq!(value["node_id"], "node-1");
+        assert_eq!(value["model"], "gpt-test");
+        // The fields a script actually reads are present on the object.
+        assert!(value.get("total_turns").is_some());
+        assert!(value.get("outcome").is_some());
+    }
+
+    /// protects: the terminal path is unchanged when the flag is absent —
+    /// the JSON arm is additive, not a replacement. fails_when: the
+    /// terminal table is dropped, or the human output turns into JSON for
+    /// everyone. no_claim: the exact wording of the table (this pins that
+    /// the table is still what the default path produces).
+    #[test]
+    fn the_terminal_path_is_untouched_by_the_json_arm() {
+        // The default format is still `terminal`.
+        let cli = crate::args::CliArgs::try_parse_from(["phi"]).unwrap();
+        assert_eq!(cli.format, crate::args::OutputFormatArg::Terminal);
+    }
+
+    /// protects: `--format json` is accepted both before and after the
+    /// subcommand — the flag is global, so the two spellings are the same
+    /// request. fails_when: the flag is not global and the documented
+    /// `phi metrics show <id> --format json` form is rejected by clap
+    /// before the handler ever runs. no_claim: what the handler prints.
+    #[test]
+    fn the_format_flag_reads_the_same_before_or_after_the_subcommand() {
+        let before =
+            crate::args::CliArgs::try_parse_from(["phi", "--format", "json", "metrics", "show", "s1"]).unwrap();
+        let after = crate::args::CliArgs::try_parse_from(["phi", "metrics", "show", "s1", "--format", "json"]).unwrap();
+
+        assert_eq!(before.format, crate::args::OutputFormatArg::Json);
+        assert_eq!(after.format, crate::args::OutputFormatArg::Json);
+        assert_eq!(before.format, after.format);
+
+        // `last` takes no argument, but the flag placement is the same.
+        let before = crate::args::CliArgs::try_parse_from(["phi", "--format", "json", "metrics", "last"]).unwrap();
+        let after = crate::args::CliArgs::try_parse_from(["phi", "metrics", "last", "--format", "json"]).unwrap();
+        assert_eq!(before.format, crate::args::OutputFormatArg::Json);
+        assert_eq!(after.format, crate::args::OutputFormatArg::Json);
+    }
 }

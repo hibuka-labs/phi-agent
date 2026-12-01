@@ -435,3 +435,79 @@ pub async fn init_logging(session_ctx: &SessionContext, log_level: &str) -> Resu
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_str;
+
+    /// protects: the ellipsis helper counts CHARACTERS, not bytes — a CJK
+    /// label truncated mid-string never cuts a code point in half and never
+    /// panics on a multi-byte boundary. fails_when: the count drops to
+    /// bytes, so a CJK string is cut short and the result is not valid
+    /// UTF-8. no_claim: how the truncated cell is later aligned in a table
+    /// (metrics.rs owns that).
+    #[test]
+    fn truncation_counts_characters_not_bytes() {
+        // Seven CJK characters, each three bytes: a byte-counting cut would
+        // stop inside the second one.
+        let cjk = "你好世界朋友们啊";
+        assert_eq!(cjk.chars().count(), 8);
+
+        let cut = truncate_str(cjk, 3);
+        assert_eq!(cut, "你好世...");
+        assert_eq!(cut.chars().count(), 6, "3 characters plus the ellipsis");
+        // The cut landed on a character boundary, so the text is still whole.
+        assert!(cut.starts_with("你好世"));
+        assert!(cut.ends_with("..."));
+    }
+
+    /// protects: a string that fits — and one that exactly fills the budget —
+    /// comes back untouched, with no ellipsis appended. fails_when: the
+    /// helper appends "..." at the boundary (`>=` instead of `>`), so an
+    /// exact-fit label grows and the table column drifts. no_claim: the
+    /// column width itself.
+    #[test]
+    fn a_string_that_fits_is_returned_unchanged() {
+        assert_eq!(truncate_str("short", 29), "short");
+        assert_eq!(truncate_str("exact", 5), "exact");
+        assert_eq!(truncate_str("exact", 6), "exact");
+        // One over the budget: the cut happens, and only then.
+        assert_eq!(truncate_str("exactly", 6), "exactl...");
+        assert_eq!(truncate_str("exactly", 7), "exactly");
+    }
+
+    /// protects: a truncated result is `max_chars` characters plus the
+    /// three-character ellipsis — the "..." is appended AFTER the cut, so
+    /// the result is longer than the budget it was given. fails_when: the
+    /// ellipsis is counted inside the budget (the result would be 29 chars
+    /// instead of 32) and every truncated cell silently loses a character.
+    /// no_claim: that a 32-char cell breaks a `{:<30}` column — that
+    /// mismatch is asserted here on purpose, so any future change to it
+    /// is a deliberate one.
+    #[test]
+    fn a_truncated_result_is_the_budget_plus_three() {
+        assert_eq!(truncate_str(&"a".repeat(50), 29).chars().count(), 32);
+        assert_eq!(truncate_str(&"a".repeat(50), 29), format!("{}...", "a".repeat(29)));
+        // The budget is in characters, so the ASCII case and the CJK case
+        // land on the same length.
+        assert_eq!(
+            truncate_str(&"你".repeat(50), 29).chars().count(),
+            32,
+            "a CJK label is truncated to the same character count"
+        );
+    }
+
+    /// protects: the degenerate inputs — an empty string and a zero budget —
+    /// answer instead of panicking. fails_when: `max_chars == 0` divides or
+    /// indexes into an empty slice, or the empty string gets a stray
+    /// ellipsis. no_claim: what a zero-width budget means for a table.
+    #[test]
+    fn the_degenerate_inputs_answer_instead_of_panicking() {
+        assert_eq!(truncate_str("", 10), "");
+        assert_eq!(truncate_str("", 0), "");
+        // Zero budget on a non-empty string: nothing of the string survives,
+        // only the ellipsis.
+        assert_eq!(truncate_str("abc", 0), "...");
+        assert_eq!(truncate_str("", 0).chars().count(), 0);
+    }
+}

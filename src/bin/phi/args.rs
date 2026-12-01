@@ -20,7 +20,11 @@ pub struct CliArgs {
     pub command: Option<SubCommand>,
 
     // ── Output control ──
-    #[arg(long, value_enum, default_value = "terminal")]
+    // Global, so the flag reads the same before or after the subcommand:
+    // `phi --format json metrics show <id>` and `phi metrics show <id>
+    // --format json` are the same request. No subcommand defines its own
+    // `--format`, so making it global cannot collide.
+    #[arg(long, value_enum, global = true, default_value = "terminal")]
     pub format: OutputFormatArg,
 
     /// Hide AI thinking process
