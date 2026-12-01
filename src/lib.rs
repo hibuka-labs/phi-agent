@@ -108,6 +108,8 @@ pub use agent_base::types::NoticeKind;
 pub use agent_works::guard::{DefaultGuard, DefaultGuardConfig, ReasoningOnlyAction};
 /// LLM provider factory (resolves protocol/client from an [`llm_trait`] config).
 pub use llm_unified::create_provider;
+/// provider-doctor probe engine (breakpoint diagnosis for a dead endpoint).
+pub use llm_unified::doctor;
 /// Model knowledge for the wire: capability profiles per `model@protocol`.
 /// Consumers that must not fabricate facts (the product's model picker) ask
 /// `lookup_known` and render "unknown" for what the registry has never heard
