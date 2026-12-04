@@ -15,10 +15,10 @@ path = "src/bin/phi/main.rs"
 required-features = ["mcp", "telemetry", "logging"]
 
 [dependencies]
-agent-base = { version = "0.16.1" , path = "../agent-base"}
-agent-works = { version = "0.17.0" , path = "../agent-works"}
-llm-unified = { version = "0.3.0" , path = "../llm-providers"}
-phi-kernel-tools = { version = "0.17.0", default-features = false , path = "../phi-kernel-tools"}
+agent-base = { version = "0.16.2" , path = "../agent-base"}
+agent-works = { version = "0.17.1" , path = "../agent-works"}
+llm-unified = { version = "0.3.2" , path = "../llm-providers"}
+phi-kernel-tools = { version = "0.17.1", default-features = false , path = "../phi-kernel-tools"}
 phi-tools = { version = "0.11.0", optional = true , path = "../phi-tools"}
 phi-telemetry = { version = "0.10.0", optional = true , path = "../phi-telemetry"}
 log-core = { version = "0.1.5", optional = true , path = "../log-core"}
