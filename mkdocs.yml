@@ -80,6 +80,7 @@ plugins:
                 - Browser (Extension): guide/tools/browser.md
             - Advanced:
                 - Multi-Agent: guide/advanced/multi-agent.md
+                - Background Task Wake: guide/advanced/background-wake.md
                 - MCP: guide/advanced/mcp.md
                 - Session & Snapshots: guide/advanced/session.md
                 - Timeouts & Recovery: guide/advanced/timeout-recovery.md
@@ -111,6 +112,7 @@ plugins:
                 - 浏览器（扩展）: guide/tools/browser.md
             - 进阶:
                 - 多 Agent: guide/advanced/multi-agent.md
+                - 后台任务唤醒: guide/advanced/background-wake.md
                 - MCP: guide/advanced/mcp.md
                 - 会话与快照: guide/advanced/session.md
                 - 超时与恢复语义: guide/advanced/timeout-recovery.md
