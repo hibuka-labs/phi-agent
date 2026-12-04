@@ -8,6 +8,18 @@ repository = "https://github.com/hibuka-labs/phi-agent"
 readme = "README.md"
 keywords = ["agent", "ai", "llm", "framework", "cli"]
 categories = ["development-tools", "command-line-utilities", "asynchronous"]
+# The crate's users do not need the site's build inputs. The mkdocs social
+# plugin's font cache (2.3 MB) and the landing-page screenshots (2.7 MB) made
+# the published tarball 5.9 MB, and a tarball that big can fail its upload
+# on a slow link ("Request timed out after 30 seconds"). The repository
+# keeps them — the docs build reads them from the checkout — but the
+# published crate does not carry them.
+exclude = [
+    "social-cache/**",
+    "docs/assets/phi1.png",
+    "docs/assets/phi2.png",
+    "docs/assets/phi3.png",
+]
 
 [[bin]]
 name = "phi"
