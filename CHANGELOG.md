@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-04
+
+### Added
+- **The background-task wake router lives in the framework now.** The
+  delivery policy for finished shell tasks — when the agent is woken, what
+  is held, what is reported, and how often — used to live in the product
+  shell. It now lives in `phi_agent::bg_wake`, so a headless consumer gets
+  the same guarantee a TUI does; a consumer supplies the registry
+  observations and executes the side effects (injecting the synthetic run).
+
+  The policy it encodes:
+  - **Hold** while the agent is mid-turn or sub-agents are still running. An
+    injection must never land mid-turn — held injections are exactly the
+    fan-in bug (results not injected → hang).
+  - **Quiet window, then report what is terminal.** The wake waits out a
+    debounce anchored on the NEWEST unreported terminal outcome, so a
+    completion burst costs one wake. A bounded sibling still running no
+    longer holds the report (a 40-minute tail must not delay a finished
+    sibling's verdict); indefinite daemons are the limiting case and never
+    swallow the reports of jobs that did finish.
+  - **Cancelled is not wake-worthy** — a user-initiated cancel is already
+    surfaced by the status bar, and waking the agent to narrate it would burn
+    a turn nobody asked for.
+  - **Facts before delivery** — the reported flag flips before the synthetic
+    run is handed to the loop, and every task is reported at most once.
+  - **Freshness is the router's own concern** — it observes the registry
+    snapshots before deciding, so a task that just went terminal is always
+    part of the first wake after its finish.
+  - **The wake is self-sufficient** — each listing carries the task's output
+    tail, so a task whose registry entry is already gone can still be
+    reported.
+
+- **The tool-call event carries the declared purpose.** The event log's
+  audit fields now say whether a call declared a purpose, whether it was
+  usable, and whether it was cut — `purpose_missing` and `purpose_overlong`
+  are honest flags rather than a silent absence. The audit keeps the first
+  200 characters of the declaration.
+
+- **`--format json` on the metrics commands.** `phi metrics show <id> --format
+  json` and `phi --format json metrics show <id>` are the same request, and
+  the JSON arm emits one object, not an array.
+
+- **`llm_unified::doctor` is re-exported for the product shell.** The
+  provider-doctor probes — which name the breakpoint (DNS / TLS / 401 / 404 /
+  429-quota / timeout) — are reachable without a framework release.
+
+### Changed
+- **Dependency requirements bumped.** `agent-base` 0.16.1 → 0.16.2,
+  `agent-works` 0.17.0 → 0.17.1, `llm-unified` 0.3.0 → 0.3.2 and
+  `phi-kernel-tools` 0.17.0 → 0.17.1 — one version of each family crate in
+  the graph.
+
 ## [0.25.0] - 2026-11-27
 
 ### Added
