@@ -141,6 +141,15 @@ pub struct BgTaskState {
     /// a report, never duplicates one. Private: the invariant is the
     /// router's, not each consumer's to uphold.
     reported: bool,
+    /// Kill attribution (registry verdict): this death was the agent's own
+    /// kill command. Such outcomes owe **no report turn** — the kill's
+    /// tool result already named them — only a one-line transcript note.
+    pub stopped_by_agent: bool,
+    /// The kill command the attribution names (the note quotes it).
+    pub stopped_by: Option<String>,
+    /// Note-at-most-once bookkeeping, the `reported` sibling for attributed
+    /// stops.
+    note_reported: bool,
 }
 
 /// The background-task wake router: owns the tracked state and the whole
@@ -180,9 +189,16 @@ impl BgWakeRouter {
                 output_tail: String::new(),
                 consumed: snap.consumed,
                 reported: false,
+                stopped_by_agent: snap.stopped_by_agent,
+                stopped_by: snap.stopped_by.clone(),
+                note_reported: false,
             });
             if state.consumed != snap.consumed {
                 state.consumed = snap.consumed;
+            }
+            if snap.stopped_by_agent && !state.stopped_by_agent {
+                state.stopped_by_agent = true;
+                state.stopped_by = snap.stopped_by.clone();
             }
             if state.status != snap.status {
                 state.status = snap.status.clone();
@@ -199,7 +215,7 @@ impl BgWakeRouter {
         // Forgetting is debt-aware: the registry's consume-GC can drop an
         // entry whose outcome has not been reported yet — the tracked state
         // keeps it until the wake delivers (issue #29, #35).
-        self.tasks.retain(|id, t| live.contains(id.as_str()) || Self::owes(t));
+        self.tasks.retain(|id, t| live.contains(id.as_str()) || Self::owes(t) || Self::owes_note(t));
     }
 
     /// Whether this task's outcome still owes the agent a wake report
@@ -245,8 +261,12 @@ impl BgWakeRouter {
             return None;
         }
 
-        let ready: Vec<String> =
-            self.tasks.values().filter(|t| !t.reported && is_wake_worthy(&t.status)).map(|t| t.id.clone()).collect();
+        let ready: Vec<String> = self
+            .tasks
+            .values()
+            .filter(|t| !t.reported && !t.stopped_by_agent && is_wake_worthy(&t.status))
+            .map(|t| t.id.clone())
+            .collect();
         if ready.is_empty() {
             return None;
         }
@@ -276,8 +296,33 @@ impl BgWakeRouter {
     }
 
     /// Debt predicate: a wake-worthy outcome that has not been reported.
+    /// Attributed stops (the agent's own kill) never owe a report — only the
+    /// one-line note, which `take_stop_notes` settles.
     fn owes(t: &BgTaskState) -> bool {
-        !t.reported && is_wake_worthy(&t.status)
+        !t.reported && !t.stopped_by_agent && is_wake_worthy(&t.status)
+    }
+
+    /// Note debt: an attributed stop whose transcript note is still owed.
+    fn owes_note(t: &BgTaskState) -> bool {
+        t.stopped_by_agent && !matches!(t.status, BackgroundTaskStatus::Running) && !t.note_reported
+    }
+
+    /// The one-line transcript notes for attributed stops not yet noted.
+    ///
+    /// Called on the same idle tick as [`Self::take_wake`]. The note is the
+    /// *only* delivery these outcomes get: naming the victim and the kill
+    /// command keeps a mis-aimed `pkill` (one that stopped a sibling the
+    /// agent did not mean to touch) visible without burning a report turn.
+    pub fn take_stop_notes(&mut self, snapshots: &[BackgroundTaskSnapshot]) -> Vec<String> {
+        self.observe(snapshots);
+        let mut notes = Vec::new();
+        for t in self.tasks.values_mut() {
+            if Self::owes_note(t) {
+                t.note_reported = true;
+                notes.push(compose_stop_note(t));
+            }
+        }
+        notes
     }
 }
 
@@ -346,12 +391,24 @@ fn compose_wake(items: &[&BgTaskState]) -> BgWake {
         .join("\n");
     let input = format!(
         "[System notice] Background tasks you started have finished ({n}):\n{listing}\n\n\
-         Report to the user first, summarizing from the output tails above. Call \
-         task_output(task_id) for full output if you need it (the task is finished, so \
-         wait=false is enough; if it was reclaimed you get not_found, so trust the tail). \
-         Do not re-run these commands."
+         If you stopped any of these yourself (a kill/pkill you ran), do NOT report those — \
+         one short line at most. For the rest, report to the user first, summarizing from \
+         the output tails above. Call task_output(task_id) for full output if you need it \
+         (the task is finished, so wait=false is enough; if it was reclaimed you get \
+         not_found, so trust the tail). Do not re-run these commands."
     );
     BgWake { notice, input }
+}
+
+/// One-line transcript note for an agent-attributed stop. Names the victim
+/// and the kill so a mis-aimed pkill stays visible without a report turn.
+fn compose_stop_note(t: &BgTaskState) -> String {
+    let by = t
+        .stopped_by
+        .as_deref()
+        .map(|c| format!("your `{}`", short_command(c)))
+        .unwrap_or_else(|| "your kill command".to_string());
+    format!("- {}: `{}` stopped by {} (expected — no report)", t.id, short_command(&t.command), by)
 }
 
 #[cfg(test)]

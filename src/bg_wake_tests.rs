@@ -50,7 +50,17 @@ fn snap_with(
         consumed,
         pty: false,
         waiting_input: None,
+        stopped_by_agent: false,
+        stopped_by: None,
     }
+}
+
+/// [`snap_with`] for a task the agent's own kill stopped (registry verdict).
+fn snap_stopped(id: &str, command: &str, kill: &str, at: Instant) -> BackgroundTaskSnapshot {
+    let mut s = snap(id, command, BackgroundTaskStatus::Done, Some(at));
+    s.stopped_by_agent = true;
+    s.stopped_by = Some(kill.to_string());
+    s
 }
 
 fn done(id: &str, command: &str, at: Instant) -> BackgroundTaskSnapshot {
@@ -473,7 +483,9 @@ fn long_commands_are_capped() {
     let long_cmd = format!("echo {}", "x".repeat(500));
     let snaps = [snap("bg_aaaa1111", &long_cmd, BackgroundTaskStatus::Done, None)];
     let wake = router.take_wake(Instant::now(), &snaps, BgWakeGates::idle()).unwrap();
-    assert!(wake.input.len() < long_cmd.len(), "listing must be capped");
+    // The listing must cap the command string itself — assert on the echoed
+    // payload, not total input length (the instruction text is not the cap).
+    assert!(!wake.input.contains(&"x".repeat(400)), "the 500-char command must not ride whole into the listing");
     assert!(wake.input.contains('…'), "truncation marker present");
 }
 
@@ -541,4 +553,79 @@ fn wake_tail_budget_is_bounded_and_utf8_safe() {
     assert_eq!(wake.input.matches('E').count(), 200, "error description is capped");
     // … and the whole synthetic turn stays within budget + fixed overhead.
     assert!(wake.input.len() < MAX_TAIL_PER_WAKE + 2 * 1024, "wake must stay bounded: {} bytes", wake.input.len());
+}
+
+// ── Kill attribution: agent-stopped tasks owe a note, never a turn ────
+
+#[test]
+fn agent_stopped_task_does_not_wake() {
+    let mut router = BgWakeRouter::new();
+    let snaps = [snap_stopped("bg_aaaa1111", "mvn -o spring-boot:run", "pkill -f spring-boot:run", Instant::now())];
+    assert!(
+        router.take_wake(Instant::now() + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).is_none(),
+        "an agent-attributed stop must not spend a report turn"
+    );
+}
+
+#[test]
+fn agent_stopped_task_owes_a_named_note_exactly_once() {
+    let mut router = BgWakeRouter::new();
+    let snaps = [snap_stopped(
+        "bg_aaaa1111",
+        "cd /x && mvn -o spring-boot:run -Dspring-boot.run.profiles=dev",
+        "pkill -f spring-boot:run",
+        Instant::now(),
+    )];
+    let notes = router.take_stop_notes(&snaps);
+    assert_eq!(notes.len(), 1, "one note per attributed stop: {notes:?}");
+    let note = &notes[0];
+    assert!(note.contains("bg_aaaa1111"), "names the victim: {note}");
+    assert!(note.contains("pkill -f spring-boot:run"), "names the kill: {note}");
+    assert!(note.contains("expected"), "marks it expected: {note}");
+
+    let again = router.take_stop_notes(&snaps);
+    assert!(again.is_empty(), "report-once semantics: {again:?}");
+}
+
+#[test]
+fn mixed_batch_wakes_only_the_unattributed() {
+    // One agent-killed server beside one genuinely finished test run: the
+    // wake must list the test run only — the killed server is noise there.
+    let mut router = BgWakeRouter::new();
+    let snaps = [
+        snap_stopped("bg_killed11", "mvn -o spring-boot:run", "pkill -f spring-boot:run", Instant::now()),
+        done("bg_tests111", "mvn -o test", Instant::now()),
+    ];
+    let wake = router
+        .take_wake(Instant::now() + BG_WAKE_QUIET, &snaps, BgWakeGates::idle())
+        .expect("the finished test run must still wake");
+    assert!(wake.input.contains("bg_tests111"), "real result listed: {}", wake.input);
+    assert!(!wake.input.contains("bg_killed11"), "agent-stopped task must not be listed: {}", wake.input);
+}
+
+#[test]
+fn stop_note_survives_registry_gc() {
+    // The note debt must outlive the registry entry (same contract as the
+    // report debt, issue #35).
+    let mut router = BgWakeRouter::new();
+    let snaps = [snap_stopped("bg_aaaa1111", "mvn -o spring-boot:run", "pkill -f spring-boot:run", Instant::now())];
+    router.observe(&snaps);
+    // Registry drops the entry (empty observation) — the note is still owed.
+    let notes = router.take_stop_notes(&[]);
+    assert_eq!(notes.len(), 1, "note debt outlives registry GC: {notes:?}");
+}
+
+#[test]
+fn compose_wake_lets_the_model_skip_its_own_kills() {
+    // Scheme 2: the instruction is conditional, so a wake that slips past
+    // attribution (graceful exit 0 after a self-kill) still caps the output.
+    let mut router = BgWakeRouter::new();
+    let snaps = [done("bg_aaaa1111", "mvn -o spring-boot:run", Instant::now())];
+    let wake = router.take_wake(Instant::now() + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).unwrap();
+    assert!(
+        wake.input.contains("If you stopped any of these yourself"),
+        "conditional instruction missing: {}",
+        wake.input
+    );
+    assert!(wake.input.contains("one short line at most"), "self-stops must not be re-reported: {}", wake.input);
 }
