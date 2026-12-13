@@ -35,16 +35,18 @@ pub use agent_base::{
     FinishReason, ImageAttachment, InteractionChannel, InteractionError, Language, LlmTurnResult, Middleware,
     Observation, ObservationEvent, ParseError, ParseOutcome, PlanItem, PlanStepStatus, PostLlmCtx, PreLlmCtx,
     ReasoningConfig, ReasoningEffort, RetryOnError, RiskLevel, RunOutcome, RunState, RuntimeEvent, SafetyConfig,
-    SessionError, SessionHandle, SessionId, SessionIdGenerator, Tool, ToolActivation, ToolContext, ToolDecision,
-    ToolExposure, ToolMetadata, ToolPolicy, ToolRegistry, ToolSearch, TurnFactMiddleware, TurnToolLimitMiddleware,
-    UpdatePlanTool, UserMessageCtx, estimate_messages_tokens, first_system_prompt, shared_session_ids,
+    SessionError, SessionHandle, SessionId, SessionIdGenerator, SteerMessage, Tool, ToolActivation, ToolContext,
+    ToolDecision, ToolExposure, ToolMetadata, ToolPolicy, ToolRegistry, ToolSearch, TurnFactMiddleware,
+    TurnToolLimitMiddleware, UpdatePlanTool, UserMessageCtx, estimate_messages_tokens, first_system_prompt,
+    shared_session_ids,
 };
 // Token-budget window strategy — a pure strategy in agent-works (agent-base
 // stays strategy-free: contract + primitives only).
 pub use agent_works::AgentBuilder;
 pub use agent_works::rotation_policy::{
     DEFAULT_SEED_MESSAGE, DEFAULT_SEED_MESSAGE_NO_HANDOFF, HintSlot, TokenBudgetAction, TokenBudgetConfig,
-    TokenBudgetCore, TokenBudgetState, build_context_window_info, token_budget_base_overhead,
+    TokenBudgetCore, TokenBudgetState, band_cap, band_start, build_context_window_info, collect_near_band,
+    token_budget_base_overhead,
 };
 
 // ── phi-telemetry (metrics types and storage) ──
