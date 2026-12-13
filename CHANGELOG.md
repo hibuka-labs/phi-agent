@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-13
+
+### Added
+- Forward the band/steer/handoff surface (`band_cap`, `collect_near_band`, `band_start`) to shell consumers
+
+
 ## [0.26.0] - 2026-12-04
 
 ### Added
