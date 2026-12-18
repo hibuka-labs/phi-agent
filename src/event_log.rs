@@ -167,9 +167,18 @@ const PURPOSE_AUDIT_MAX_CHARS: usize = 200;
 /// Purpose audit fields for one tool call: the trimmed declaration plus
 /// honest flags — `purpose_missing` when there is no usable purpose,
 /// `purpose_overlong` when the declaration was cut. Only non-empty strings
-/// count as declared.
+/// count as declared. The label is read where the tool keeps it: the
+/// call-level `purpose`, else the first cell's `purpose` (code_cell's merged
+/// face, `intent` as its legacy alias) — the audit follows the label, not its
+/// slot.
 fn purpose_audit_fields(args: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
-    let declared = args.get("purpose").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty());
+    let declared = args.get("purpose").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).or_else(|| {
+        let first = args.get("cells")?.as_array()?.first()?;
+        ["purpose", "intent"]
+            .iter()
+            .find_map(|key| first.get(*key).and_then(serde_json::Value::as_str))
+            .filter(|s| !s.is_empty())
+    });
     match declared {
         Some(purpose) => {
             let overlong = purpose.chars().count() > PURPOSE_AUDIT_MAX_CHARS;
@@ -266,6 +275,27 @@ mod tests {
             });
             assert_eq!(v["purpose_missing"], true, "{args_json} must flag missing");
             assert_eq!(v["purpose"], serde_json::Value::Null);
+        }
+    }
+
+    #[test]
+    fn tool_call_started_reads_the_purpose_off_a_code_cell() {
+        // code_cell's face moved the label into the cell (2026-12-18 merge to
+        // one vocabulary): the audit reads the first cell's purpose — and the
+        // legacy `intent` key — instead of crying missing over a declared step.
+        for args_json in [
+            r#"{"cells":[{"purpose":"extract the timeline","code":"import csv"}]}"#,
+            r#"{"cells":[{"intent":"extract the timeline","code":"import csv"}]}"#,
+        ] {
+            let v = event_to_value(&RuntimeEvent::ActionStarted {
+                session_id: session_id(),
+                tool_name: "code_cell".into(),
+                args_json: args_json.into(),
+                agent_id: None,
+                trace_id: None,
+            });
+            assert_eq!(v["purpose"], "extract the timeline", "{args_json}");
+            assert!(v.get("purpose_missing").is_none(), "{args_json}: {v}");
         }
     }
 
