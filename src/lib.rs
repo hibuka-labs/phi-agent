@@ -107,7 +107,10 @@ pub use agent_base::llm_trait;
 /// rendering (e.g. Warning → persistent red line).
 pub use agent_base::types::NoticeKind;
 /// Guard policies from agent-works (tool gating, reasoning-only enforcement).
-pub use agent_works::guard::{DefaultGuard, DefaultGuardConfig, ReasoningOnlyAction};
+pub use agent_works::guard::{
+    ContractPicker, DefaultGuard, DefaultGuardConfig, FireGate, GENERIC_CONTRACT, ReasoningOnlyAction, ThrottleConfig,
+    ThrottleGuard,
+};
 /// LLM provider factory (resolves protocol/client from an [`llm_trait`] config).
 pub use llm_unified::create_provider;
 /// provider-doctor probe engine (breakpoint diagnosis for a dead endpoint).
