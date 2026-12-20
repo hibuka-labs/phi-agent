@@ -170,7 +170,7 @@ async fn test_list_tools_returns_metadata() {
     assert!(!tools.is_empty(), "should return at least one tool");
 
     // Crate-backed tool
-    let update_plan = tools.iter().find(|t| t.name == "update_plan").expect("update_plan should be registered");
+    let update_plan = tools.iter().find(|t| t.name == "UpdatePlan").expect("update_plan should be registered");
     assert_eq!(update_plan.origin, "agent-base", "framework tool should report its crate origin");
     assert!(!update_plan.version.is_empty(), "framework tool should report a version");
     assert!(update_plan.version != "unknown", "framework tool version should not be 'unknown'");
@@ -270,8 +270,8 @@ fn test_system_prompt_contains_memory_instructions() {
     assert!(prompt.contains("## Memory"), "System prompt should contain Memory section");
     assert!(prompt.contains(".phi/memory/"), "System prompt should mention .phi/memory/ directory");
     assert!(prompt.contains("MEMORY.md"), "System prompt should mention MEMORY.md index");
-    assert!(prompt.contains("read_file"), "System prompt should instruct LLM to use read_file for memory");
-    assert!(prompt.contains("write_file"), "System prompt should instruct LLM to use write_file for memory");
+    assert!(prompt.contains("`Read`"), "System prompt should instruct LLM to use Read for memory");
+    assert!(prompt.contains("`Edit`"), "System prompt should instruct LLM to use Edit for memory");
 }
 
 #[test]
@@ -304,10 +304,9 @@ async fn test_base_agent_builder_registers_file_tools() {
     let tools = agent.list_tools().await;
 
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-    assert!(names.contains(&"read_file"), "read_file tool should be registered");
-    assert!(names.contains(&"write_file"), "write_file tool should be registered");
-    assert!(names.contains(&"edit_file"), "edit_file tool should be registered");
-    assert!(names.contains(&"list_files"), "list_files tool should be registered");
+    assert!(names.contains(&"Read"), "Read tool should be registered");
+    assert!(names.contains(&"Edit"), "Edit tool should be registered");
+    assert!(names.contains(&"ListFiles"), "ListFiles tool should be registered");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -327,7 +326,7 @@ async fn test_base_agent_builder_registers_update_plan() {
     let tools = agent.list_tools().await;
 
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-    assert!(names.contains(&"update_plan"), "update_plan should be registered by the base builder");
+    assert!(names.contains(&"UpdatePlan"), "update_plan should be registered by the base builder");
 }
 
 // ── Phase 5: Skills in prompt-injection mode (no skill-specific tools) ──

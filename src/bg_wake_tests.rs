@@ -326,7 +326,7 @@ fn wake_reports_each_task_exactly_once() {
     let wake = router.take_wake(t0 + BG_WAKE_QUIET, &first, BgWakeGates::idle()).expect("first wake fires");
     assert!(wake.notice.contains('1'), "notice carries the count: {}", wake.notice);
     assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(wake.input.contains("task_output"), "agent is told how to fetch output: {}", wake.input);
+    assert!(wake.input.contains("TaskOutput"), "agent is told how to fetch output: {}", wake.input);
     assert!(wake.input.contains("Do not re-run"), "agent is told not to re-run: {}", wake.input);
     assert!(router.take_wake(t0 + BG_WAKE_QUIET, &first, BgWakeGates::idle()).is_none(), "already reported");
 
@@ -512,11 +512,7 @@ fn wake_carries_each_tasks_output_tail() {
     assert!(wake.input.contains("all tests passed"), "tail is embedded: {}", wake.input);
     assert!(wake.input.contains("fresh tail"), "consumed task's tail is embedded: {}", wake.input);
     assert!(wake.input.contains("output tail"), "tail section marker: {}", wake.input);
-    assert!(
-        wake.input.contains("output already consumed by task_output"),
-        "consumed task is annotated: {}",
-        wake.input
-    );
+    assert!(wake.input.contains("output already consumed by TaskOutput"), "consumed task is annotated: {}", wake.input);
     assert_eq!(
         wake.input.matches("output already consumed").count(),
         1,

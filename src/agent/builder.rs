@@ -268,7 +268,7 @@ fn base_agent_builder_with_file_options_inner(
     }
 
     // ── Plan checklist (display-only progress tracking) ──
-    // `build_system_prompt` instructs the model to call `update_plan` for complex tasks,
+    // `build_system_prompt` instructs the model to call `UpdatePlan` for complex tasks,
     // so the base builder registers it unconditionally — otherwise the prompt references
     // a tool the agent doesn't have (the `init`/`serve` entry points used to hit this).
     builder = builder.register_tool_arc(Arc::new(UpdatePlanTool::new()));
@@ -418,8 +418,8 @@ mod tests {
             guard.metadatas().into_iter().map(|m| m.name).collect::<Vec<String>>()
         });
 
-        assert!(tools.contains(&"spawn_agent".to_string()), "expected spawn_agent tool");
-        assert!(tools.contains(&"send_message".to_string()), "expected send_message tool");
+        assert!(tools.contains(&"SpawnAgent".to_string()), "expected spawn_agent tool");
+        assert!(tools.contains(&"SendMessage".to_string()), "expected send_message tool");
         // followup_task is deprecated and dropped from the factory (agent-works
         // §8.3); its trigger semantics now live in send_message(trigger=true).
         assert!(!tools.contains(&"followup_task".to_string()), "followup_task must not be registered");
@@ -427,8 +427,8 @@ mod tests {
         // child results are pushed to the parent's mailbox automatically, so
         // there is nothing left to poll.
         assert!(!tools.contains(&"wait_agent".to_string()), "wait_agent must not be registered");
-        assert!(tools.contains(&"list_agents".to_string()), "expected list_agents tool");
-        assert!(tools.contains(&"close_agent".to_string()), "expected close_agent tool");
+        assert!(tools.contains(&"ListAgents".to_string()), "expected list_agents tool");
+        assert!(tools.contains(&"CloseAgent".to_string()), "expected close_agent tool");
     }
 
     /// Verify that `.without_multi_agent()` on the returned builder removes the tools.
@@ -445,7 +445,7 @@ mod tests {
             guard.metadatas().into_iter().map(|m| m.name).collect::<Vec<String>>()
         });
 
-        assert!(!tools.contains(&"spawn_agent".to_string()), "spawn_agent should not be registered");
-        assert!(!tools.contains(&"list_agents".to_string()), "list_agents should not be registered");
+        assert!(!tools.contains(&"SpawnAgent".to_string()), "spawn_agent should not be registered");
+        assert!(!tools.contains(&"ListAgents".to_string()), "list_agents should not be registered");
     }
 }

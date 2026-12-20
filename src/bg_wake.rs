@@ -4,7 +4,7 @@
 //! surfaced as [`crate::ChildResultRouter`]): when a turn ends with background
 //! shell tasks still running (spawned via `execute_command` with
 //! `background: true`), the agent must be woken once they finish to fetch the
-//! outputs via `task_output` and report them. Without the wake, the user
+//! outputs via `TaskOutput` and report them. Without the wake, the user
 //! stares at "done" while results pile up unread. This module owns the whole
 //! delivery contract — the tracked state, the timing gates, the batch
 //! composition — so headless consumers get the same guarantee a TUI does;
@@ -43,7 +43,7 @@
 //!   batching is decided on fresh state, never on a tick-lagged cache.
 //! - **The wake is self-sufficient** (issue #35): each listing carries the
 //!   task's output tail (≤2KB, UTF-8-safe). The registry entry may already be
-//!   gone (consume-based GC after a `task_output` fetch, or the 30-min
+//!   gone (consume-based GC after a `TaskOutput` fetch, or the 30-min
 //!   fallback) — the tracked state keeps the tail and the report debt until
 //!   the wake delivers, so the agent can still report from the tail.
 //!
@@ -133,7 +133,7 @@ pub struct BgTaskState {
     /// GC'd (consume-based, or the 30-min fallback), the agent can still
     /// report from this tail (issue #35).
     pub output_tail: String,
-    /// Whether `task_output` already returned this task's terminal output.
+    /// Whether `TaskOutput` already returned this task's terminal output.
     /// Consumed tasks say so in the listing — the tail *is* the report source.
     pub consumed: bool,
     /// Reported-at-most-once bookkeeping (issue #29): flipped *before* the
@@ -333,7 +333,7 @@ fn is_wake_worthy(status: &BackgroundTaskStatus) -> bool {
 }
 
 /// Status suffix for the wake listing: what the agent will learn without
-/// calling `task_output` (so it can prioritize a failed task first).
+/// calling `TaskOutput` (so it can prioritize a failed task first).
 fn status_desc(status: &BackgroundTaskStatus) -> String {
     match status {
         BackgroundTaskStatus::Done => "done".to_string(),
@@ -368,7 +368,7 @@ fn short_command(command: &str) -> String {
 /// Notification + synthetic input for one background wake.
 ///
 /// Each listing carries its task's output tail (UTF-8-safe, ≤2KB/task and
-/// ≤8KB/wake) so the agent can report even when `task_output` can no longer
+/// ≤8KB/wake) so the agent can report even when `TaskOutput` can no longer
 /// fetch the entry (consumed by an earlier fetch, or GC'd past the fallback
 /// TTL). Consumed tasks say so — the tail *is* the report source there.
 fn compose_wake(items: &[&BgTaskState]) -> BgWake {
@@ -380,7 +380,7 @@ fn compose_wake(items: &[&BgTaskState]) -> BgWake {
         .map(|t| {
             let head = format!("- {}: `{}` ({})", t.id, short_command(&t.command), status_desc(&t.status));
             let tail = tail_utf8(&t.output_tail, per_task);
-            let consumed_note = if t.consumed { " (output already consumed by task_output)" } else { "" };
+            let consumed_note = if t.consumed { " (output already consumed by TaskOutput)" } else { "" };
             if tail.is_empty() {
                 format!("{head}\n  (no output{consumed_note})")
             } else {
@@ -393,7 +393,7 @@ fn compose_wake(items: &[&BgTaskState]) -> BgWake {
         "[System notice] Background tasks you started have finished ({n}):\n{listing}\n\n\
          If you stopped any of these yourself (a kill/pkill you ran), do NOT report those — \
          one short line at most. For the rest, report to the user first, summarizing from \
-         the output tails above. Call task_output(task_id) for full output if you need it \
+         the output tails above. Call TaskOutput(task_id) for full output if you need it \
          (the task is finished, so wait=false is enough; if it was reclaimed you get \
          not_found, so trust the tail). Do not re-run these commands."
     );
