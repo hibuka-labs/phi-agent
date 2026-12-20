@@ -17,6 +17,31 @@ use crate::session::SessionContext;
 ///
 /// Performs synchronous file I/O. Callers should invoke this via
 /// `tokio::task::spawn_blocking`.
+/// The full per-turn JSONL body [`save_turn_log`] writes — so the async
+/// journal can stream it without the caller blocking on fsync.
+pub fn turn_log_body(turn: u32, events: &[RuntimeEvent], user_input: &str) -> String {
+    let meta = serde_json::json!({
+        "turn": turn,
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "user_input": user_input,
+    });
+    let mut body = String::new();
+    body.push_str(&serde_json::to_string(&meta).unwrap_or_default());
+    body.push('\n');
+    for event in events {
+        if matches!(event, RuntimeEvent::IntegrityDiscard { .. }) {
+            // rare: handled by the sync path (writes its own artifact)
+            continue;
+        }
+        body.push_str(&event_to_jsonl(event));
+        body.push('\n');
+    }
+    body.push_str(&serde_json::to_string(&serde_json::json!({"type": "turn_end", "turn": turn})).unwrap_or_default());
+    body
+}
+
+/// Save all events from a turn to a JSONL file (synchronous; prefer
+/// [`turn_log_body`] + the async journal in hot paths).
 pub fn save_turn_log(
     session_ctx: &SessionContext,
     turn: u32,

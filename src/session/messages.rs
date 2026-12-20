@@ -29,6 +29,26 @@ fn strip_stale_fields(msg: &mut ChatMessage) {
 /// window context (`<context_window>`, the hint slot, guidance) that way, and
 /// stripping them here erased the handoff on every process restart (the
 /// 3-row window archives of session 20261103_4206f951).
+/// The full messages.jsonl body (same rules as [`persist_window_messages`])
+/// for the async journal's atomic snapshot job.
+pub fn messages_jsonl_body(messages: &[ChatMessage]) -> io::Result<String> {
+    let mut out = String::new();
+    for (i, mut msg) in messages.iter().cloned().enumerate() {
+        match &msg {
+            ChatMessage::System { ephemeral: true, .. } => continue,
+            ChatMessage::User { ephemeral: true, .. } => continue,
+            ChatMessage::System { .. } if i == 0 => continue,
+            _ => {},
+        }
+        strip_stale_fields(&mut msg);
+        out.push_str(&serde_json::to_string(&msg)?);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Persist the current window's full `ChatMessage` list as a JSONL snapshot
+/// (synchronous; prefer [`messages_jsonl_body`] + the async journal).
 pub fn persist_window_messages(session_dir: &Path, messages: &[ChatMessage]) -> io::Result<()> {
     let path = messages_jsonl_path(session_dir);
     let tmp = path.with_extension("jsonl.tmp");

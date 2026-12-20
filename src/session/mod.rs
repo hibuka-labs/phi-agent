@@ -7,6 +7,8 @@
 mod context;
 mod cwd;
 mod listing;
+pub mod journal;
+pub use journal::Journal;
 mod messages;
 mod snapshots;
 
@@ -21,7 +23,7 @@ pub use context::{
 };
 pub use cwd::{CwdSource, read_session_cwd, read_session_cwd_source, write_session_cwd};
 pub use listing::{SessionInfo, list_sessions};
-pub use messages::{clear_messages_jsonl, load_session_messages, persist_window_messages};
+pub use messages::{clear_messages_jsonl, load_session_messages, messages_jsonl_body, persist_window_messages};
 pub use snapshots::{
     SnapshotInfo, create_snapshot, delete_snapshot, list_snapshots, restore_snapshot, validate_snapshot_name,
 };
