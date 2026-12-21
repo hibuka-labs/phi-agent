@@ -52,6 +52,7 @@ fn snap_with(
         waiting_input: None,
         stopped_by_agent: false,
         stopped_by: None,
+        output_spill: None,
     }
 }
 
@@ -326,7 +327,7 @@ fn wake_reports_each_task_exactly_once() {
     let wake = router.take_wake(t0 + BG_WAKE_QUIET, &first, BgWakeGates::idle()).expect("first wake fires");
     assert!(wake.notice.contains('1'), "notice carries the count: {}", wake.notice);
     assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(wake.input.contains("TaskOutput"), "agent is told how to fetch output: {}", wake.input);
+    assert!(wake.input.contains("Task(action=\"output\""), "agent is told how to fetch output: {}", wake.input);
     assert!(wake.input.contains("Do not re-run"), "agent is told not to re-run: {}", wake.input);
     assert!(router.take_wake(t0 + BG_WAKE_QUIET, &first, BgWakeGates::idle()).is_none(), "already reported");
 
@@ -491,11 +492,41 @@ fn long_commands_are_capped() {
 
 #[test]
 fn status_desc_covers_all_variants() {
-    assert_eq!(status_desc(&BackgroundTaskStatus::Done), "done");
-    assert_eq!(status_desc(&BackgroundTaskStatus::TimedOut), "timed out");
-    assert_eq!(status_desc(&BackgroundTaskStatus::Cancelled), "cancelled");
-    assert_eq!(status_desc(&BackgroundTaskStatus::Running), "running");
-    assert_eq!(status_desc(&BackgroundTaskStatus::Error("boom".into())), "error: boom");
+    assert_eq!(status_desc(&BackgroundTaskStatus::Done, None), "done");
+    assert_eq!(status_desc(&BackgroundTaskStatus::Done, Some(0)), "done (exit 0)");
+    assert_eq!(status_desc(&BackgroundTaskStatus::Done, Some(2)), "done (exit 2)");
+    assert_eq!(status_desc(&BackgroundTaskStatus::TimedOut, None), "timed out");
+    assert_eq!(status_desc(&BackgroundTaskStatus::Cancelled, None), "cancelled");
+    assert_eq!(status_desc(&BackgroundTaskStatus::Running, None), "running");
+    assert_eq!(status_desc(&BackgroundTaskStatus::Error("boom".into()), None), "error: boom");
+}
+
+#[test]
+fn wake_reports_exit_code_and_full_output_artifact_path() {
+    let mut s = snap_with(
+        "bg_fail0001",
+        "cargo test",
+        BackgroundTaskStatus::Done,
+        Some(Instant::now()),
+        120_000,
+        "test failed\n",
+        false,
+    );
+    s.exit_code = Some(1);
+    s.output_spill = Some("/tmp/captures/art_7.txt".to_string());
+    let mut router = BgWakeRouter::new();
+    let wake = router.take_wake(Instant::now() + BG_WAKE_QUIET, &[s], BgWakeGates::idle()).expect("wake fires");
+    assert!(wake.input.contains("done (exit 1)"), "nonzero exit must be visible without a fetch: {}", wake.input);
+    assert!(
+        wake.input.contains("full output: /tmp/captures/art_7.txt"),
+        "spill artifact path must ride the wake: {}",
+        wake.input
+    );
+    assert!(
+        wake.input.contains("Read the full-output path above"),
+        "wake must point at the artifact first: {}",
+        wake.input
+    );
 }
 
 #[test]
@@ -512,7 +543,7 @@ fn wake_carries_each_tasks_output_tail() {
     assert!(wake.input.contains("all tests passed"), "tail is embedded: {}", wake.input);
     assert!(wake.input.contains("fresh tail"), "consumed task's tail is embedded: {}", wake.input);
     assert!(wake.input.contains("output tail"), "tail section marker: {}", wake.input);
-    assert!(wake.input.contains("output already consumed by TaskOutput"), "consumed task is annotated: {}", wake.input);
+    assert!(wake.input.contains("output already consumed by Task"), "consumed task is annotated: {}", wake.input);
     assert_eq!(
         wake.input.matches("output already consumed").count(),
         1,

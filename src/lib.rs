@@ -188,8 +188,9 @@ pub use agent_works::code_act::{CodeActExecutor, ExecCtxBridge};
 pub use agent::CompressionMiddleware;
 pub use agent::{
     FileToolOptions, PhiAgent, PhiAgentConfig, base_agent_builder, base_agent_builder_no_compression,
-    base_agent_builder_with_excludes, base_agent_builder_with_file_options, base_agent_builder_with_options,
-    clear_compression_cache, run_compact_session,
+    base_agent_builder_no_compression_with_file_options, base_agent_builder_with_excludes,
+    base_agent_builder_with_file_options, base_agent_builder_with_options, clear_compression_cache,
+    run_compact_session,
 };
 pub use agent_works::prompt::{
     DynamicToolsFragment, EnvironmentFragment, FragmentContext, PromptFragment, compose_fragments,
@@ -203,9 +204,9 @@ pub use render::{
 };
 pub use session::{
     CwdSource, Journal, SessionContext, SessionInfo, SnapshotInfo, cleanup_expired_sessions, clear_messages_jsonl,
-    create_snapshot, delete_snapshot, journal, list_sessions, list_snapshots, load_session_messages, persist_window_messages,
-    read_session_cwd, read_session_cwd_source, read_session_title, resolve_session, restore_snapshot,
-    validate_session_id, validate_snapshot_name, write_session_cwd, write_session_title,
+    create_snapshot, delete_snapshot, journal, list_sessions, list_snapshots, load_session_messages,
+    persist_window_messages, read_session_cwd, read_session_cwd_source, read_session_title, resolve_session,
+    restore_snapshot, validate_session_id, validate_snapshot_name, write_session_cwd, write_session_title,
 };
 
 /// Format a number with K/M suffixes for display.

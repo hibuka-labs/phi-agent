@@ -133,6 +133,12 @@ pub struct BgTaskState {
     /// GC'd (consume-based, or the 30-min fallback), the agent can still
     /// report from this tail (issue #35).
     pub output_tail: String,
+    /// Process exit code (set on `Done` / terminal observations).
+    pub exit_code: Option<i32>,
+    /// Full-output spill artifact path written at background completion when
+    /// the output exceeded the wake tail budget. Named in the wake so the
+    /// agent can `Read` the complete output without a ToolOutput round-trip.
+    pub output_spill: Option<String>,
     /// Whether `TaskOutput` already returned this task's terminal output.
     /// Consumed tasks say so in the listing — the tail *is* the report source.
     pub consumed: bool,
@@ -187,6 +193,8 @@ impl BgWakeRouter {
                 status: BackgroundTaskStatus::Running,
                 finished_at: None,
                 output_tail: String::new(),
+                exit_code: None,
+                output_spill: None,
                 consumed: snap.consumed,
                 reported: false,
                 stopped_by_agent: snap.stopped_by_agent,
@@ -208,6 +216,15 @@ impl BgWakeRouter {
                     // the wake can report even after the registry entry is
                     // GC'd (consume-based) — one capture, not per tick.
                     state.output_tail = snap.output_tail(MAX_TAIL_PER_TASK);
+                }
+            }
+            if snap.status != BackgroundTaskStatus::Running {
+                // Terminal facts the wake reports directly (exit code +
+                // optional full-output artifact) can arrive with or after
+                // the terminal transition; keep the tracked copy current.
+                state.exit_code = snap.exit_code;
+                if state.output_spill.is_none() {
+                    state.output_spill = snap.output_spill.clone();
                 }
             }
         }
@@ -334,9 +351,12 @@ fn is_wake_worthy(status: &BackgroundTaskStatus) -> bool {
 
 /// Status suffix for the wake listing: what the agent will learn without
 /// calling `TaskOutput` (so it can prioritize a failed task first).
-fn status_desc(status: &BackgroundTaskStatus) -> String {
+fn status_desc(status: &BackgroundTaskStatus, exit_code: Option<i32>) -> String {
     match status {
-        BackgroundTaskStatus::Done => "done".to_string(),
+        BackgroundTaskStatus::Done => match exit_code {
+            Some(code) => format!("done (exit {code})"),
+            None => "done".to_string(),
+        },
         BackgroundTaskStatus::TimedOut => "timed out".to_string(),
         BackgroundTaskStatus::Cancelled => "cancelled".to_string(),
         BackgroundTaskStatus::Error(e) => {
@@ -378,13 +398,15 @@ fn compose_wake(items: &[&BgTaskState]) -> BgWake {
     let listing = items
         .iter()
         .map(|t| {
-            let head = format!("- {}: `{}` ({})", t.id, short_command(&t.command), status_desc(&t.status));
+            let head = format!("- {}: `{}` ({})", t.id, short_command(&t.command), status_desc(&t.status, t.exit_code));
+            let full_output =
+                t.output_spill.as_ref().map(|path| format!("\n  full output: {path}")).unwrap_or_default();
             let tail = tail_utf8(&t.output_tail, per_task);
-            let consumed_note = if t.consumed { " (output already consumed by TaskOutput)" } else { "" };
+            let consumed_note = if t.consumed { " (output already consumed by Task)" } else { "" };
             if tail.is_empty() {
-                format!("{head}\n  (no output{consumed_note})")
+                format!("{head}{full_output}\n  (no output{consumed_note})")
             } else {
-                format!("{head}\n  output tail{consumed_note}:\n----\n{tail}\n----")
+                format!("{head}{full_output}\n  output tail{consumed_note}:\n----\n{tail}\n----")
             }
         })
         .collect::<Vec<_>>()
@@ -393,9 +415,10 @@ fn compose_wake(items: &[&BgTaskState]) -> BgWake {
         "[System notice] Background tasks you started have finished ({n}):\n{listing}\n\n\
          If you stopped any of these yourself (a kill/pkill you ran), do NOT report those — \
          one short line at most. For the rest, report to the user first, summarizing from \
-         the output tails above. Call TaskOutput(task_id) for full output if you need it \
-         (the task is finished, so wait=false is enough; if it was reclaimed you get \
-         not_found, so trust the tail). Do not re-run these commands."
+         the output tails above. If you need complete output, Read the full-output path above \
+         when present; otherwise call Task(action=\"output\", task_id=<id>) (the task is finished, \
+         so wait=false is enough; if it was reclaimed you get not_found, so trust the tail). \
+         Do not re-run these commands."
     );
     BgWake { notice, input }
 }

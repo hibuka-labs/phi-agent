@@ -6,8 +6,8 @@
 
 mod context;
 mod cwd;
-mod listing;
 pub mod journal;
+mod listing;
 pub use journal::Journal;
 mod messages;
 mod snapshots;

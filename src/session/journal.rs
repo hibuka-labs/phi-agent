@@ -39,25 +39,21 @@ impl Journal {
                 while let Ok(job) = rx.recv() {
                     match job {
                         Job::Append { file, line } => {
-                            if let Ok(mut f) = std::fs::OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(&file)
-                            {
+                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
                                 let _ = f.write_all(line.as_bytes());
                                 let _ = f.write_all(b"\n");
                             }
-                        }
+                        },
                         Job::Snapshot { file, body } => {
                             let path = PathBuf::from(&file);
                             let tmp = path.with_extension("tmp");
                             if std::fs::write(&tmp, body).is_ok() {
                                 let _ = std::fs::rename(&tmp, &path);
                             }
-                        }
+                        },
                         Job::Barrier(ack) => {
                             let _ = ack.send(());
-                        }
+                        },
                     }
                 }
             })

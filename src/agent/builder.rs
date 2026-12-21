@@ -112,7 +112,7 @@ pub fn base_agent_builder(llm_client: Arc<dyn agent_base::llm_trait::LlmProvider
 /// Options for the four file tools (Read/Write/Edit/ListFiles) registered by
 /// the base builder. Defaults reproduce the historical behavior exactly:
 /// root = process cwd, no excludes, no path confinement.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct FileToolOptions {
     /// Root directory the file tools resolve paths against.
     /// `None` = process cwd (historical behavior).
@@ -123,6 +123,20 @@ pub struct FileToolOptions {
     /// confinement). Off by default — phimint and other consumers relying on
     /// the approval-layer contract are unchanged.
     pub confinement: bool,
+    /// Optional post-edit observer attached to [`EditTool`] (the product
+    /// wires its code-intel/LSP side here; `None` keeps Edit silent).
+    pub diagnostics: Option<Arc<dyn phi_kernel_tools::file::DiagnosticsProbe>>,
+}
+
+impl std::fmt::Debug for FileToolOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileToolOptions")
+            .field("root", &self.root)
+            .field("excludes", &self.excludes)
+            .field("confinement", &self.confinement)
+            .field("diagnostics", &self.diagnostics.is_some())
+            .finish()
+    }
 }
 
 /// Like [`base_agent_builder`], but lets the consumer inject a list of entry
@@ -173,12 +187,20 @@ pub fn base_agent_builder_no_compression(
     llm_client: Arc<dyn agent_base::llm_trait::LlmProvider>,
     file_excludes: Vec<String>,
 ) -> agent_works::AgentBuilder {
-    base_agent_builder_with_file_options_inner(
+    base_agent_builder_no_compression_with_file_options(
         llm_client,
         FileToolOptions { excludes: file_excludes, ..Default::default() },
-        None,
-        true,
     )
+}
+
+/// [`base_agent_builder_no_compression`] with full control over the file
+/// tools (root, excludes, confinement, post-edit observer).
+#[allow(unused_mut)]
+pub fn base_agent_builder_no_compression_with_file_options(
+    llm_client: Arc<dyn agent_base::llm_trait::LlmProvider>,
+    file_options: FileToolOptions,
+) -> agent_works::AgentBuilder {
+    base_agent_builder_with_file_options_inner(llm_client, file_options, None, true)
 }
 
 #[allow(unused_mut)]
@@ -249,7 +271,10 @@ fn base_agent_builder_with_file_options_inner(
     {
         use phi_kernel_tools::file::{EditTool, ListFilesTool, ReadImageTool, ReadTool};
         let read_tool = ReadTool::new(cwd.clone());
-        let edit_tool = EditTool::new(cwd.clone());
+        let mut edit_tool = EditTool::new(cwd.clone());
+        if let Some(probe) = file_options.diagnostics.clone() {
+            edit_tool = edit_tool.with_diagnostics(probe);
+        }
         let list_tool = ListFilesTool::with_excludes(cwd.clone(), file_options.excludes.clone());
         let image_tool = ReadImageTool::new(cwd.clone());
         if file_options.confinement {
@@ -261,7 +286,7 @@ fn base_agent_builder_with_file_options_inner(
         } else {
             builder = builder
                 .register_tool_arc(Arc::new(read_tool))
-                    .register_tool_arc(Arc::new(edit_tool))
+                .register_tool_arc(Arc::new(edit_tool))
                 .register_tool_arc(Arc::new(list_tool))
                 .register_tool_arc(Arc::new(image_tool));
         }
@@ -404,7 +429,7 @@ mod tests {
         unsafe { std::env::remove_var("PHI_MAX_TOOL_OUTPUT_CHARS") };
     }
 
-    /// Verify that the default `base_agent_builder()` registers the 4 multi-agent tools.
+    /// Verify that the default `base_agent_builder()` registers the aggregate multi-agent tool.
     #[cfg(feature = "multi-agent")]
     #[tokio::test(flavor = "multi_thread")]
     async fn test_base_agent_builder_registers_multi_agent_tools() {
@@ -418,20 +443,20 @@ mod tests {
             guard.metadatas().into_iter().map(|m| m.name).collect::<Vec<String>>()
         });
 
-        assert!(tools.contains(&"SpawnAgent".to_string()), "expected spawn_agent tool");
-        assert!(tools.contains(&"SendMessage".to_string()), "expected send_message tool");
+        assert!(tools.contains(&"Agent".to_string()), "expected Agent aggregate tool");
         // followup_task is deprecated and dropped from the factory (agent-works
-        // §8.3); its trigger semantics now live in send_message(trigger=true).
+        // §8.3); its trigger semantics now live in Agent(action="send", trigger=true).
         assert!(!tools.contains(&"followup_task".to_string()), "followup_task must not be registered");
         // wait_agent was removed with the result-push model (agent-works §8.3):
         // child results are pushed to the parent's mailbox automatically, so
         // there is nothing left to poll.
         assert!(!tools.contains(&"wait_agent".to_string()), "wait_agent must not be registered");
-        assert!(tools.contains(&"ListAgents".to_string()), "expected list_agents tool");
-        assert!(tools.contains(&"CloseAgent".to_string()), "expected close_agent tool");
+        for old in ["SpawnAgent", "SendMessage", "ListAgents", "CloseAgent"] {
+            assert!(!tools.contains(&old.to_string()), "{old} must be folded into Agent");
+        }
     }
 
-    /// Verify that `.without_multi_agent()` on the returned builder removes the tools.
+    /// Verify that `.without_multi_agent()` on the returned builder removes the tool.
     #[cfg(feature = "multi-agent")]
     #[tokio::test(flavor = "multi_thread")]
     async fn test_base_agent_builder_without_multi_agent() {
@@ -445,7 +470,6 @@ mod tests {
             guard.metadatas().into_iter().map(|m| m.name).collect::<Vec<String>>()
         });
 
-        assert!(!tools.contains(&"SpawnAgent".to_string()), "spawn_agent should not be registered");
-        assert!(!tools.contains(&"ListAgents".to_string()), "list_agents should not be registered");
+        assert!(!tools.contains(&"Agent".to_string()), "Agent should not be registered");
     }
 }
