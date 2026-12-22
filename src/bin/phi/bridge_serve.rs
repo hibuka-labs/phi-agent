@@ -308,6 +308,7 @@ fn oc_str(o: &phi_agent::RunOutcome) -> &'static str {
         phi_agent::RunOutcome::Failed { .. } => "failed",
         phi_agent::RunOutcome::MaxTurnsExceeded { .. } => "max_turns_exceeded",
         phi_agent::RunOutcome::Cancelled => "cancelled",
+        phi_agent::RunOutcome::Stopped { .. } => "stopped",
     }
 }
 
