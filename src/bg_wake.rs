@@ -434,6 +434,20 @@ fn compose_stop_note(t: &BgTaskState) -> String {
     format!("- {}: `{}` stopped by {} (expected — no report)", t.id, short_command(&t.command), by)
 }
 
+/// Bounded background tasks whose completion will still wake the run — the
+/// background half of "will this run continue on its own?" (the guard probe
+/// for the wait-state exemption, session 20261223_dfc48186).
+///
+/// A bounded task (`timeout_ms > 0`) always ends in a wake-worthy outcome,
+/// so a turn parked on one is a wait state: [`BG_WAKE_QUIET`] then one
+/// synthetic run deliver the report. Daemons (`timeout_ms == 0`) never
+/// finish — nothing to await, so forever is not a wait state. Terminal
+/// outcomes are deliberately NOT counted here: their delivery debt is
+/// [`BgWakeRouter::owes_report`], settled within the quiet window.
+pub fn tasks_awaiting_wake(snapshots: &[BackgroundTaskSnapshot]) -> usize {
+    snapshots.iter().filter(|s| s.timeout_ms > 0 && matches!(s.status, BackgroundTaskStatus::Running)).count()
+}
+
 #[cfg(test)]
 #[path = "bg_wake_tests.rs"]
 mod bg_wake_tests;

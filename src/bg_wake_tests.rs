@@ -656,3 +656,25 @@ fn compose_wake_lets_the_model_skip_its_own_kills() {
     );
     assert!(wake.input.contains("one short line at most"), "self-stops must not be re-reported: {}", wake.input);
 }
+
+// ── tasks_awaiting_wake: the guard probe's background half ─────────────
+
+#[test]
+fn tasks_awaiting_wake_counts_bounded_running_only() {
+    assert_eq!(tasks_awaiting_wake(&[]), 0, "nothing dispatched — nothing awaited");
+    // A bounded task still running: its terminal outcome will wake the run.
+    let running = snap("bg_a", "cargo test", BackgroundTaskStatus::Running, None);
+    assert_eq!(tasks_awaiting_wake(&[running]), 1);
+    // A daemon never finishes — nothing to await, forever is not a wait state.
+    let daemon = snap_with("bg_b", "npm run dev", BackgroundTaskStatus::Running, None, 0, "", false);
+    assert_eq!(tasks_awaiting_wake(&[daemon.clone()]), 0);
+    // Terminal outcomes are the wake router's `owes_report` debt, not this
+    // count — the wake fires within the quiet window and reports them.
+    let done_task = snap("bg_c", "cargo test", BackgroundTaskStatus::Done, Some(Instant::now()));
+    assert_eq!(tasks_awaiting_wake(&[done_task.clone()]), 0);
+    let cancelled = snap("bg_d", "x", BackgroundTaskStatus::Cancelled, Some(Instant::now()));
+    assert_eq!(tasks_awaiting_wake(&[cancelled]), 0);
+    // Mixed: only the bounded runner counts.
+    let mixed = [snap("bg_a", "cargo test", BackgroundTaskStatus::Running, None), daemon, done_task];
+    assert_eq!(tasks_awaiting_wake(&mixed), 1);
+}
