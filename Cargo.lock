@@ -561,9 +561,9 @@ dependencies = [
 
 [[package]]
 name = "codexec"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "450375adef6bce32b8414351d6dff7a4e68c6cb60e8b540eca4b6d1bea2422ed"
+checksum = "ae3dfaaad8b836f1bbea89e3e9cba091137ac84f74e8c8eee2fdd641d82c6ca7"
 dependencies = [
  "async-trait",
  "phi-cap",
