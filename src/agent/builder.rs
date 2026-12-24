@@ -123,8 +123,9 @@ pub struct FileToolOptions {
     /// confinement). Off by default — phimint and other consumers relying on
     /// the approval-layer contract are unchanged.
     pub confinement: bool,
-    /// Optional post-edit observer attached to [`EditTool`] (the product
-    /// wires its code-intel/LSP side here; `None` keeps Edit silent).
+    /// Optional post-edit observer attached to
+    /// [`phi_kernel_tools::file::EditTool`] (the product wires its
+    /// code-intel/LSP side here; `None` keeps Edit silent).
     pub diagnostics: Option<Arc<dyn phi_kernel_tools::file::DiagnosticsProbe>>,
 }
 
