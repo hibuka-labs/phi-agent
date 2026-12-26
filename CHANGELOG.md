@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-26
+
+### Changed
+- **Breaking (dependency):** `agent-works` requirement bumped from 0.17.2 to
+  0.18.0 (the guard's graceful-stop turn and its final-warning turn) and
+  `phi-kernel-tools` from 0.17.3 to 0.18.0 (a file replace reports its old
+  and new contents). The framework keeps exactly one version of every chain
+  crate, so the product resolves a single `agent-works` and a single
+  `phi-kernel-tools`.
+
 ## [0.26.1] - 2026-12-13
 
 ### Added

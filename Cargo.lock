@@ -59,9 +59,9 @@ dependencies = [
 
 [[package]]
 name = "agent-works"
-version = "0.17.3"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6daf3020c2510cf5217ab5e17f8d8cc975bfbcbc7036969b76842b31f24ff3f7"
+checksum = "5de915b644e2e694ee72b30dfe836b2e2fdd5ab26111f865ec5a776366c5db90"
 dependencies = [
  "agent-base",
  "async-trait",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "phi-agent"
-version = "0.26.2"
+version = "0.27.0"
 dependencies = [
  "agent-base",
  "agent-works",
@@ -2501,9 +2501,9 @@ dependencies = [
 
 [[package]]
 name = "phi-kernel-tools"
-version = "0.17.3"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "855e0fd7eacb206c87f5774fd2f082164e89b7f5e270b39d0474aec946190c40"
+checksum = "ee598537f6cefb4eb9bab25251e401fbd0052cd5f13c7128a99dbada99af4e05"
 dependencies = [
  "agent-base",
  "agent-works",

@@ -111,10 +111,10 @@ Different businesses, different needs — just the runtime? `cargo add agent-bas
 
 ```toml
 # Lightweight: file tools + MCP only
-phi-agent = { version = "0.24", default-features = false, features = ["file", "mcp"] }
+phi-agent = { version = "0.27", default-features = false, features = ["file", "mcp"] }
 
 # Full: everything
-phi-agent = { version = "0.24", features = ["full"] }
+phi-agent = { version = "0.27", features = ["full"] }
 ```
 
 → [Full feature list](guide/concepts/architecture/#pick-what-you-need)
