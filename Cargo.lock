@@ -19,9 +19,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-base"
-version = "0.16.4"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "336f12056f95b0416301320dc43961b5f4f983788fa7cf208d7c423ce6cca391"
+checksum = "aa0d4cd002e2f1b24e21c081bbe01a1c017ae8cdce1d7957a0e52d3e6b784ec3"
 dependencies = [
  "agent-types",
  "anyhow",
@@ -59,9 +59,9 @@ dependencies = [
 
 [[package]]
 name = "agent-works"
-version = "0.18.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5de915b644e2e694ee72b30dfe836b2e2fdd5ab26111f865ec5a776366c5db90"
+checksum = "f12caf0f6be71f7d976d951b0e60f0ab29db256110bb340fb2c97330b49a5ffa"
 dependencies = [
  "agent-base",
  "async-trait",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "phi-agent"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "agent-base",
  "agent-works",
@@ -2501,9 +2501,9 @@ dependencies = [
 
 [[package]]
 name = "phi-kernel-tools"
-version = "0.18.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee598537f6cefb4eb9bab25251e401fbd0052cd5f13c7128a99dbada99af4e05"
+checksum = "81cdef6d310ea26b7c82822bbc1c85f165c2d5d91eb52d5424fc23be47de3518"
 dependencies = [
  "agent-base",
  "agent-works",
@@ -2525,9 +2525,9 @@ dependencies = [
 
 [[package]]
 name = "phi-ns"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ac5691aab0a86203c1299a39b302f63a18e79da0869973e474b35b7375a77f6"
+checksum = "1d2c7d88b0e90c1fcbdce0a369837d0e558be53ce204fb21a6b227b8bc11b622"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2541,9 +2541,9 @@ dependencies = [
 
 [[package]]
 name = "phi-telemetry"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6333fed120b6196e1d4cfa68fdb9afe0373c189773ad197cdfdcea341e3ee8fe"
+checksum = "49763cea9c67c9d09d41d208116545b98ec1ac31358cc63f256dc534269ee424"
 dependencies = [
  "agent-base",
  "anyhow",
@@ -2556,9 +2556,9 @@ dependencies = [
 
 [[package]]
 name = "phi-tools"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34ab2f90f24c8cf1000a3a3cda676f0ff980772f565b8f11edb7f8f197aa65be"
+checksum = "f6ec58404654f66c3730cda9b43e385cd237f5b15926e7061b6aeda851cb5b94"
 dependencies = [
  "agent-base",
  "anyhow",
