@@ -95,16 +95,20 @@ fn wake_holds_while_a_turn_is_in_flight() {
 }
 
 #[test]
-fn wake_holds_while_sub_agents_are_running() {
+fn reports_are_never_gated_on_children() {
+    // Smoke 20261230_3556ac12: two shells finished while two sub-agents ran —
+    // their report sat held three minutes behind the children. The gates no
+    // longer carry a child count at all: whatever the children do, a due wake
+    // goes out on its own schedule. This test pins the API-level truth (the
+    // wake fires with only the mid-turn gate in play) so the hold cannot
+    // quietly return as another gate field.
     let t0 = Instant::now();
     let mut router = BgWakeRouter::new();
     let snaps = [done("bg_aaaa1111", "cargo test", t0)];
-    let mut gates = BgWakeGates::idle();
-    gates.sub_agents_running = 1;
-    assert!(router.take_wake(t0 + BG_WAKE_QUIET, &snaps, gates).is_none(), "sub-agents still in flight");
-
-    // Child finishes → the wake is now due.
-    assert!(router.take_wake(t0 + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).is_some());
+    assert!(
+        router.take_wake(t0, &snaps, BgWakeGates::idle()).is_some(),
+        "an isolated completion owes no gathering — children are not in this picture"
+    );
 }
 
 #[test]
@@ -203,6 +207,10 @@ fn burst_completions_collapse_into_one_wake() {
     let snaps = [
         done("bg_aaaa1111", "cargo publish a", t0),
         done("bg_bbbb2222", "cargo publish b", t0 + Duration::from_secs(10)),
+        // A bounded sibling still alive keeps the window open (it may still
+        // join the batch) — with nothing alive the wake fires immediately
+        // (`isolated_completion_wakes_immediately`).
+        running("bg_cccc3333", "cargo publish c"),
     ];
 
     // At the first outcome's naive deadline the batch is still quieting down.
@@ -219,17 +227,19 @@ fn burst_completions_collapse_into_one_wake() {
 }
 
 #[test]
-fn isolated_completion_wakes_within_the_window() {
-    // AC2: a lone completion must not wait past the window.
+fn isolated_completion_wakes_immediately() {
+    // Smoke 20261230_3556ac12: with no bounded sibling alive, nothing can
+    // join a later batch — the window would only tax the report. The batch
+    // case is `burst_completions_*` / `*_long_tail_*` (a live bounded sibling
+    // keeps the window open).
     let t0 = Instant::now();
     let mut router = BgWakeRouter::new();
     let snaps = [done("bg_aaaa1111", "cargo test", t0)];
 
-    assert!(
-        router.take_wake(t0 + Duration::from_millis(14_900), &snaps, BgWakeGates::idle()).is_none(),
-        "still inside the window"
-    );
-    assert!(router.take_wake(t0 + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).is_some(), "due at the window boundary");
+    let wake = router
+        .take_wake(t0, &snaps, BgWakeGates::idle())
+        .expect("an isolated completion fires now — no gathering to wait for");
+    assert!(wake.input.contains("- `cargo test`"));
 }
 
 #[test]
@@ -238,14 +248,18 @@ fn new_terminal_event_refreshes_the_deadline() {
     // + window — one wake covers both instead of a wake each.
     let t0 = Instant::now();
     let mut router = BgWakeRouter::new();
-    let first = [done("bg_aaaa1111", "job one", t0)];
+    let first = [done("bg_aaaa1111", "job one", t0), running("bg_cccc3333", "job three")];
     assert!(
         router.take_wake(t0 + Duration::from_secs(14), &first, BgWakeGates::idle()).is_none(),
-        "first outcome still quieting"
+        "first outcome still quieting (a bounded sibling is alive to gather)"
     );
 
     // Sibling finishes at t0+14s → the deadline moves to t0+29s.
-    let both = [done("bg_aaaa1111", "job one", t0), done("bg_bbbb2222", "job two", t0 + Duration::from_secs(14))];
+    let both = [
+        done("bg_aaaa1111", "job one", t0),
+        done("bg_bbbb2222", "job two", t0 + Duration::from_secs(14)),
+        running("bg_cccc3333", "job three"),
+    ];
     assert!(
         router.take_wake(t0 + Duration::from_secs(28), &both, BgWakeGates::idle()).is_none(),
         "deadline refreshed by the new terminal event"
@@ -396,13 +410,12 @@ fn short_sibling_reports_at_the_window_the_long_tail_reports_later() {
         "the short sibling is reported exactly once"
     );
 
-    // The long tail ends at t1 → its own wake after its own window.
+    // The long tail ends at t1 → its own wake immediately (nothing left to
+    // gather). The J-b doctrine stands: the tail reports on its own end — a
+    // second wake, never bundled with the short sibling's earlier one.
     let t1 = t0 + Duration::from_secs(40 * 60);
     let long_done = [done("bg_short001", "cargo publish a", t0), done("bg_long0001", "cargo publish b", t1)];
-    assert!(router.take_wake(t1 + BG_WAKE_QUIET - EPS, &long_done, BgWakeGates::idle()).is_none());
-    let wake = router
-        .take_wake(t1 + BG_WAKE_QUIET + EPS, &long_done, BgWakeGates::idle())
-        .expect("the tail reports on its own end");
+    let wake = router.take_wake(t1, &long_done, BgWakeGates::idle()).expect("the tail reports on its own end");
     assert!(wake.input.contains("- `cargo publish b`"));
     assert!(!wake.input.contains("- `cargo publish a`"), "the short sibling was already reported");
 }
@@ -461,11 +474,14 @@ fn headless_consumer_receives_the_completion_without_a_tui() {
     registry.update_status(&id, BackgroundTaskStatus::Done);
     assert!(watch.has_changed().unwrap(), "the watch seam signals the change");
 
-    // Nothing due inside the quiet window …
+    // A mid-turn hold defers the wake (a hold postpones, never loses) …
     let t0 = Instant::now();
-    assert!(router.take_wake(t0, &registry.snapshot_all(), BgWakeGates::idle()).is_none());
+    assert!(
+        router.take_wake(t0, &registry.snapshot_all(), BgWakeGates { turn_in_flight: true }).is_none(),
+        "held mid-turn"
+    );
 
-    // … and the completion is delivered at the window even though the
+    // … and the completion is delivered even though the
     // registry entry was consumed away in between.
     registry.mark_consumed(&id);
     registry.gc(Duration::ZERO);

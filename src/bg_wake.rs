@@ -13,10 +13,11 @@
 //!
 //! Delivery policy (mirrors the child fan-in router, same bug class):
 //!
-//! - **Hold** while the agent is mid-turn, or while sub-agents are still
-//!   running. An injection must never land mid-turn — held injections are
+//! - **Hold** while the agent is mid-turn. An injection must never land mid-turn — held injections are
 //!   exactly the fan-in injection bug (results not injected → hang).
-//!   Sub-agents in flight would race their fan-in batch.
+//!   Sub-agent runs do NOT hold reports (smoke 20261230_3556ac12: a three-
+//!   minute embargo behind unrelated children) — the mid-turn gate above is
+//!   the whole serialization story.
 //! - **Quiet window, report what is terminal** (J-b, issue #30): the wake
 //!   waits out [`BG_WAKE_QUIET`] anchored on the *newest* unreported terminal
 //!   outcome — each new completion pushes the deadline out (debounce), so a
@@ -90,8 +91,6 @@ pub struct BgWakeGates {
     /// A root turn is queued or running — including synthetic turns (the
     /// status machine counts: a wake composed mid-run must hold too).
     pub turn_in_flight: bool,
-    /// Sub-agents still running (their fan-in batch may inject).
-    pub sub_agents_running: usize,
 }
 
 impl BgWakeGates {
@@ -273,9 +272,11 @@ impl BgWakeRouter {
         // Hold: an injection must never land mid-turn — including synthetic
         // turns (issue #29: `running` used to be set only on keyboard submit,
         // so wakes composed mid-run and queued behind the in-flight run,
-        // arriving alone minutes later). Also hold while sub-agents run, to
-        // race neither the fan-in batch.
-        if gates.turn_in_flight || gates.sub_agents_running > 0 {
+        // arriving alone minutes later). Sub-agent runs no longer hold (smoke
+        // 20261230_3556ac12: they embargoed unrelated shell reports for three
+        // minutes) — injection serialization is this gate's job, not an
+        // embargo on reports while children work.
+        if gates.turn_in_flight {
             return None;
         }
 
@@ -291,10 +292,17 @@ impl BgWakeRouter {
 
         // Quiet window (issue #30): anchor on the newest terminal outcome so
         // a sibling finishing mid-window pushes the deadline out — one wake
-        // for the whole burst. An outcome with no `finished_at` counts as
-        // already past the window: the window may delay a wake, never lose
-        // one.
-        if let Some(newest) = ready.iter().filter_map(|id| self.tasks[id].finished_at).max()
+        // for the whole burst. Gather only while a bounded sibling still
+        // runs — it is the only way more completions can join this wake (a
+        // daemon never joins: it must not tax reports, session
+        // 20260922_6d262d0f). With nothing left to gather the window is pure
+        // tax on an isolated completion — fire now (smoke 20261230_3556ac12).
+        // An outcome with no `finished_at` counts as already past the window:
+        // the window may delay a wake, never lose one.
+        let gatherable =
+            self.tasks.values().any(|t| t.timeout_ms > 0 && matches!(t.status, BackgroundTaskStatus::Running));
+        if gatherable
+            && let Some(newest) = ready.iter().filter_map(|id| self.tasks[id].finished_at).max()
             && now.saturating_duration_since(newest) < BG_WAKE_QUIET
         {
             return None;
