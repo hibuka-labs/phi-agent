@@ -53,6 +53,7 @@ fn snap_with(
         stopped_by_agent: false,
         stopped_by: None,
         output_spill: None,
+        watchdog: Default::default(),
     }
 }
 

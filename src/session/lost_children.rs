@@ -53,13 +53,9 @@ pub fn write_lost_children(session_dir: &Path, children: &[LostChild]) -> std::i
     if children.is_empty() {
         return Ok(());
     }
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(lost_children_path(session_dir))?;
+    let mut f = OpenOptions::new().create(true).append(true).open(lost_children_path(session_dir))?;
     for child in children {
-        let line = serde_json::to_string(child)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let line = serde_json::to_string(child).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         writeln!(f, "{line}")?;
     }
     Ok(())
@@ -80,11 +76,7 @@ pub fn take_lost_children(session_dir: &Path) -> Option<Vec<LostChild>> {
         }
     }
     let _ = fs::rename(lost_children_path(session_dir), consumed_path(session_dir));
-    if by_name.is_empty() {
-        None
-    } else {
-        Some(by_name)
-    }
+    if by_name.is_empty() { None } else { Some(by_name) }
 }
 
 /// The notice body (design §3.3). Wording pinned by test: it says "never
@@ -96,10 +88,7 @@ pub fn disclosure_notice(children: &[LostChild]) -> String {
         children.len()
     );
     for child in children {
-        notice.push_str(&format!(
-            "- {} (was {}, {} tool calls)\n",
-            child.name, child.status, child.tool_calls
-        ));
+        notice.push_str(&format!("- {} (was {}, {} tool calls)\n", child.name, child.status, child.tool_calls));
         if let Some(residual) = &child.residual {
             // Indent continuations so the residual reads as one block quote.
             for (i, line) in residual.lines().enumerate() {
@@ -129,12 +118,7 @@ mod tests {
     use super::*;
 
     fn child(name: &str, tool_calls: usize) -> LostChild {
-        LostChild {
-            name: name.to_string(),
-            status: "running".to_string(),
-            tool_calls,
-            residual: None,
-        }
+        LostChild { name: name.to_string(), status: "running".to_string(), tool_calls, residual: None }
     }
 
     #[test]
@@ -150,10 +134,7 @@ mod tests {
         assert!(content.contains("2 sub-agent(s)"), "{content}");
         assert!(content.contains("- root/a (was running, 3 tool calls)"), "{content}");
         assert!(content.contains("- root/b (was running, 7 tool calls)"), "{content}");
-        assert!(
-            disclosure_message(dir.path()).is_none(),
-            "a second resume must not repeat the disclosure"
-        );
+        assert!(disclosure_message(dir.path()).is_none(), "a second resume must not repeat the disclosure");
     }
 
     #[test]

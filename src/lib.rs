@@ -19,6 +19,8 @@ pub mod event_log;
 pub mod prompt;
 pub mod render;
 pub mod session;
+#[cfg(all(feature = "shell", feature = "focus"))]
+pub mod watchdog;
 
 // ── Common agent-base types ──
 // Only re-export the types consumers use most often.
@@ -40,6 +42,7 @@ pub use agent_base::{
     TurnToolLimitMiddleware, UpdatePlanTool, UserMessageCtx, estimate_messages_tokens, first_system_prompt,
     shared_session_ids,
 };
+
 // Token-budget window strategy — a pure strategy in agent-works (agent-base
 // stays strategy-free: contract + primitives only).
 pub use agent_works::AgentBuilder;
@@ -58,7 +61,10 @@ pub use phi_telemetry::{
 
 // ── agent-works ──
 #[cfg(feature = "focus")]
-pub use agent_works::focus::{Context as FocusContext, Focus, FocusError, FocusInput, FocusOutput};
+pub use agent_works::focus::{
+    Context as FocusContext, Focus, FocusError, FocusInput, FocusOutput, JudgeContext, JudgeReport, JudgeVerdict,
+    WatchdogJudge,
+};
 #[cfg(feature = "multi-agent")]
 pub use agent_works::multi_agent::{
     CapabilityResolution, ChildPermissionMode, ChildReport, ChildResultEvent, ChildToolCapability, ControlConfig,
@@ -76,6 +82,8 @@ pub use agent_works::multi_agent::fan_in::{ChildResultRoute, ChildResultRouter};
 pub use agent_works::multi_agent::registry::{AgentSnapshot, AgentStatus, RegistrySnapshot, ResultKind};
 #[cfg(feature = "shell")]
 pub use bg_wake::{BgWake, BgWakeGates, BgWakeRouter, tasks_awaiting_wake};
+#[cfg(all(feature = "shell", feature = "focus"))]
+pub use watchdog::{WatchdogMode, WatchdogService};
 
 // ── Persistent auto-memory (Phase 9b, feature-gated) ──
 /// Memory configuration for persistent auto-memory: consumer-injected policy
