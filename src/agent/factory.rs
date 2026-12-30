@@ -401,8 +401,13 @@ impl PhiAgent {
     ) -> AgentResult<(SessionId, Vec<ChatMessage>, crate::session::SessionContext)> {
         let picked_id = picked_session_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let ctx = crate::session::resolve_session(Some(&picked_id), base_dir)?;
-        let messages = crate::session::load_session_messages(&ctx.session_dir)
+        let mut messages = crate::session::load_session_messages(&ctx.session_dir)
             .map_err(|e| AgentError::config_error(e.to_string()))?;
+        // Lost children from a previous run (design notes/design/child-exit-loss.md):
+        // disclose before the first turn so nobody waits on dead sub-agents.
+        if let Some(disclosure) = crate::session::lost_children::disclosure_message(&ctx.session_dir) {
+            messages.push(disclosure);
+        }
         let new_id = self.resume_session(messages.clone()).await?;
         Ok((new_id, messages, ctx))
     }

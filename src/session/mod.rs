@@ -9,6 +9,7 @@ mod cwd;
 pub mod journal;
 mod listing;
 pub use journal::Journal;
+pub mod lost_children;
 mod messages;
 mod snapshots;
 
