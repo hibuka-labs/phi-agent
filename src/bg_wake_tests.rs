@@ -123,8 +123,8 @@ fn daemon_running_does_not_hold_the_wake() {
     ];
     let wake =
         router.take_wake(Instant::now(), &snaps, BgWakeGates::idle()).expect("daemon must not swallow the report");
-    assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(!wake.input.contains("bg_daemon01"), "a still-running daemon is not an outcome");
+    assert!(wake.input.contains("- `cargo test`"));
+    assert!(!wake.input.contains("- `mvn spring-boot:run`"), "a still-running daemon is not an outcome");
     assert!(wake.input.contains("have finished"), "no 'all finished' claim: {}", wake.input);
     assert!(!wake.input.contains("all finished") && !wake.input.contains("all tasks"), "a daemon may still be running");
 }
@@ -143,7 +143,7 @@ fn daemon_death_wakes_on_its_own() {
         false,
     )];
     let wake = router.take_wake(Instant::now(), &snaps, BgWakeGates::idle()).expect("dead daemon wakes");
-    assert!(wake.input.contains("bg_daemon01"));
+    assert!(wake.input.contains("- `mvn spring-boot:run`"));
 }
 
 #[test]
@@ -173,8 +173,8 @@ fn just_finished_tasks_join_the_first_wake() {
     let wake = router
         .take_wake(Instant::now() + BG_WAKE_QUIET, &registry.snapshot_all(), BgWakeGates::idle())
         .expect("freshly finished tasks must join the first wake");
-    assert!(wake.input.contains(&one), "first task listed: {}", wake.input);
-    assert!(wake.input.contains(&two), "second task batched into the same wake: {}", wake.input);
+    assert!(wake.input.contains("- `echo one`"), "first task listed: {}", wake.input);
+    assert!(wake.input.contains("- `echo two`"), "second task batched into the same wake: {}", wake.input);
 }
 
 #[test]
@@ -187,8 +187,8 @@ fn take_wake_decides_on_the_snapshots_it_was_handed() {
     assert!(router.take_wake(t0, &[], BgWakeGates::idle()).is_none());
     let snaps = [done("bg_aaaa1111", "one", t0), done("bg_bbbb2222", "two", t0)];
     let wake = router.take_wake(t0 + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).expect("decides on fresh state");
-    assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(wake.input.contains("bg_bbbb2222"));
+    assert!(wake.input.contains("- `one`"));
+    assert!(wake.input.contains("- `two`"));
 }
 
 // ── Quiet window (issue #30) ──────────────────────────────────────────────
@@ -211,8 +211,8 @@ fn burst_completions_collapse_into_one_wake() {
     // Window stood → exactly one wake covering the burst …
     let wake =
         router.take_wake(t0 + Duration::from_secs(25), &snaps, BgWakeGates::idle()).expect("one wake for the burst");
-    assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(wake.input.contains("bg_bbbb2222"));
+    assert!(wake.input.contains("- `cargo publish a`"));
+    assert!(wake.input.contains("- `cargo publish b`"));
 
     // … and the reported-at-most-once invariant still holds afterwards.
     assert!(router.take_wake(t0 + Duration::from_secs(40), &snaps, BgWakeGates::idle()).is_none());
@@ -251,8 +251,8 @@ fn new_terminal_event_refreshes_the_deadline() {
         "deadline refreshed by the new terminal event"
     );
     let wake = router.take_wake(t0 + Duration::from_secs(29), &both, BgWakeGates::idle()).expect("one wake for both");
-    assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(wake.input.contains("bg_bbbb2222"));
+    assert!(wake.input.contains("- `job one`"));
+    assert!(wake.input.contains("- `job two`"));
 }
 
 #[test]
@@ -299,8 +299,8 @@ fn cancelled_is_filtered_from_a_mixed_wake() {
         snap("bg_dddd4444", "cargo build", BackgroundTaskStatus::Done, None),
     ];
     let wake = router.take_wake(Instant::now(), &snaps, BgWakeGates::idle()).expect("the done task still wakes");
-    assert!(wake.input.contains("bg_dddd4444"));
-    assert!(!wake.input.contains("bg_cccc3333"), "cancelled task must not be listed");
+    assert!(wake.input.contains("- `cargo build`"));
+    assert!(!wake.input.contains("- `sleep 30`"), "cancelled task must not be listed");
 }
 
 #[test]
@@ -311,8 +311,8 @@ fn timed_out_and_error_are_wake_worthy() {
         snap("bg_ffff6666", "broken job", BackgroundTaskStatus::Error("spawn failed".into()), None),
     ];
     let wake = router.take_wake(Instant::now(), &snaps, BgWakeGates::idle()).expect("failures must reach the agent");
-    assert!(wake.input.contains("bg_eeee5555"));
-    assert!(wake.input.contains("bg_ffff6666"));
+    assert!(wake.input.contains("- `long job`"));
+    assert!(wake.input.contains("- `broken job`"));
     assert!(wake.input.contains("timed out"));
     assert!(wake.input.contains("spawn failed"));
 }
@@ -326,8 +326,9 @@ fn wake_reports_each_task_exactly_once() {
     let first = [done("bg_aaaa1111", "cargo test", t0)];
     let wake = router.take_wake(t0 + BG_WAKE_QUIET, &first, BgWakeGates::idle()).expect("first wake fires");
     assert!(wake.notice.contains('1'), "notice carries the count: {}", wake.notice);
-    assert!(wake.input.contains("bg_aaaa1111"));
-    assert!(wake.input.contains("Task(action=\"output\""), "agent is told how to fetch output: {}", wake.input);
+    assert!(wake.input.contains("- `cargo test`"));
+    assert!(!wake.input.contains("Task(action"), "no retired tool vocabulary in the wake: {}", wake.input);
+    assert!(wake.input.contains("trust the output tails"), "the tail is the report source: {}", wake.input);
     assert!(wake.input.contains("Do not re-run"), "agent is told not to re-run: {}", wake.input);
     assert!(router.take_wake(t0 + BG_WAKE_QUIET, &first, BgWakeGates::idle()).is_none(), "already reported");
 
@@ -336,8 +337,8 @@ fn wake_reports_each_task_exactly_once() {
     let wake = router
         .take_wake(t0 + BG_WAKE_QUIET + Duration::from_secs(5), &both, BgWakeGates::idle())
         .expect("new task wakes");
-    assert!(wake.input.contains("bg_bbbb2222"));
-    assert!(!wake.input.contains("bg_aaaa1111"), "old task not re-listed");
+    assert!(wake.input.contains("- `next job`"));
+    assert!(!wake.input.contains("- `cargo test`"), "old task not re-listed");
 }
 
 #[test]
@@ -388,8 +389,8 @@ fn short_sibling_reports_at_the_window_the_long_tail_reports_later() {
     let wake = router
         .take_wake(t0 + BG_WAKE_QUIET + EPS, &long_running, BgWakeGates::idle())
         .expect("the short sibling must not wait for the long tail");
-    assert!(wake.input.contains("bg_short001"));
-    assert!(!wake.input.contains("bg_long0001"), "a still-running tail is not an outcome");
+    assert!(wake.input.contains("- `cargo publish a`"));
+    assert!(!wake.input.contains("- `cargo publish b`"), "a still-running tail is not an outcome");
     assert!(
         router.take_wake(t0 + Duration::from_secs(3600), &long_running, BgWakeGates::idle()).is_none(),
         "the short sibling is reported exactly once"
@@ -402,8 +403,8 @@ fn short_sibling_reports_at_the_window_the_long_tail_reports_later() {
     let wake = router
         .take_wake(t1 + BG_WAKE_QUIET + EPS, &long_done, BgWakeGates::idle())
         .expect("the tail reports on its own end");
-    assert!(wake.input.contains("bg_long0001"));
-    assert!(!wake.input.contains("bg_short001"), "the short sibling was already reported");
+    assert!(wake.input.contains("- `cargo publish b`"));
+    assert!(!wake.input.contains("- `cargo publish a`"), "the short sibling was already reported");
 }
 
 #[test]
@@ -422,9 +423,9 @@ fn burst_completions_still_batch_when_a_long_tail_runs() {
     assert!(router.take_wake(t0 + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).is_none());
     let wake =
         router.take_wake(t0 + Duration::from_secs(25), &snaps, BgWakeGates::idle()).expect("one wake for the burst");
-    assert!(wake.input.contains("bg_short001"));
-    assert!(wake.input.contains("bg_short002"));
-    assert!(!wake.input.contains("bg_long0001"));
+    assert!(wake.input.contains("- `cargo publish a`"));
+    assert!(wake.input.contains("- `cargo publish b`"));
+    assert!(!wake.input.contains("- `cargo publish c`"));
 }
 
 #[test]
@@ -440,8 +441,8 @@ fn daemon_death_wakes_even_while_a_bounded_sibling_runs() {
     let wake = router
         .take_wake(t0 + BG_WAKE_QUIET + EPS, &snaps, BgWakeGates::idle())
         .expect("a bounded sibling no longer holds the dead daemon's report");
-    assert!(wake.input.contains("bg_daemon01"));
-    assert!(!wake.input.contains("bg_bbbb2222"));
+    assert!(wake.input.contains("- `mvn spring-boot:run`"));
+    assert!(!wake.input.contains("- `slow job`"));
 }
 
 // ── Headless delivery (J-a acceptance) ────────────────────────────────────
@@ -472,7 +473,7 @@ fn headless_consumer_receives_the_completion_without_a_tui() {
     let wake = router
         .take_wake(t0 + BG_WAKE_QUIET, &registry.snapshot_all(), BgWakeGates::idle())
         .expect("headless delivery must not depend on a TUI");
-    assert!(wake.input.contains(&id), "listed: {}", wake.input);
+    assert!(wake.input.contains("- `cargo test`"), "listed: {}", wake.input);
     assert!(wake.input.contains("all tests passed"), "tail survives registry GC: {}", wake.input);
 }
 
@@ -543,9 +544,9 @@ fn wake_carries_each_tasks_output_tail() {
     assert!(wake.input.contains("all tests passed"), "tail is embedded: {}", wake.input);
     assert!(wake.input.contains("fresh tail"), "consumed task's tail is embedded: {}", wake.input);
     assert!(wake.input.contains("output tail"), "tail section marker: {}", wake.input);
-    assert!(wake.input.contains("output already consumed by Task"), "consumed task is annotated: {}", wake.input);
+    assert!(wake.input.contains("output already fetched"), "consumed task is annotated: {}", wake.input);
     assert_eq!(
-        wake.input.matches("output already consumed").count(),
+        wake.input.matches("output already fetched").count(),
         1,
         "only the consumed task is annotated: {}",
         wake.input
@@ -606,7 +607,10 @@ fn agent_stopped_task_owes_a_named_note_exactly_once() {
     let notes = router.take_stop_notes(&snaps);
     assert_eq!(notes.len(), 1, "one note per attributed stop: {notes:?}");
     let note = &notes[0];
-    assert!(note.contains("bg_aaaa1111"), "names the victim: {note}");
+    assert!(
+        note.contains("- `cd /x && mvn -o spring-boot:run -Dspring-boot.run.profiles=dev`"),
+        "names the victim: {note}"
+    );
     assert!(note.contains("pkill -f spring-boot:run"), "names the kill: {note}");
     assert!(note.contains("expected"), "marks it expected: {note}");
 
@@ -626,8 +630,12 @@ fn mixed_batch_wakes_only_the_unattributed() {
     let wake = router
         .take_wake(Instant::now() + BG_WAKE_QUIET, &snaps, BgWakeGates::idle())
         .expect("the finished test run must still wake");
-    assert!(wake.input.contains("bg_tests111"), "real result listed: {}", wake.input);
-    assert!(!wake.input.contains("bg_killed11"), "agent-stopped task must not be listed: {}", wake.input);
+    assert!(wake.input.contains("- `mvn -o test`"), "real result listed: {}", wake.input);
+    assert!(
+        !wake.input.contains("- `mvn -o spring-boot:run`"),
+        "agent-stopped task must not be listed: {}",
+        wake.input
+    );
 }
 
 #[test]
@@ -667,14 +675,49 @@ fn tasks_awaiting_wake_counts_bounded_running_only() {
     assert_eq!(tasks_awaiting_wake(&[running]), 1);
     // A daemon never finishes — nothing to await, forever is not a wait state.
     let daemon = snap_with("bg_b", "npm run dev", BackgroundTaskStatus::Running, None, 0, "", false);
-    assert_eq!(tasks_awaiting_wake(&[daemon.clone()]), 0);
+    assert_eq!(tasks_awaiting_wake(std::slice::from_ref(&daemon)), 0);
     // Terminal outcomes are the wake router's `owes_report` debt, not this
     // count — the wake fires within the quiet window and reports them.
     let done_task = snap("bg_c", "cargo test", BackgroundTaskStatus::Done, Some(Instant::now()));
-    assert_eq!(tasks_awaiting_wake(&[done_task.clone()]), 0);
+    assert_eq!(tasks_awaiting_wake(std::slice::from_ref(&done_task)), 0);
     let cancelled = snap("bg_d", "x", BackgroundTaskStatus::Cancelled, Some(Instant::now()));
     assert_eq!(tasks_awaiting_wake(&[cancelled]), 0);
     // Mixed: only the bounded runner counts.
     let mixed = [snap("bg_a", "cargo test", BackgroundTaskStatus::Running, None), daemon, done_task];
     assert_eq!(tasks_awaiting_wake(&mixed), 1);
+}
+
+// ── Copy guard (shell-single-tool §7 / 坑 #2) ──────────────────────────
+
+/// Value: protects=the vocabulary layer on wake copy — the agent reads
+///   "background command" and the command string as its handle; registry ids
+///   never ride the face, retired tool names are gone, and the next
+///   campaign's watchdog words are not on this face at all.
+///   fails_when=wake or stop-note copy carries a banned word.
+///   why_new=词汇分层纪律 (坑 #2). seam=the composed strings;
+///   no_claim=whether the agent obeys the note.
+#[test]
+fn wake_copy_is_vocabulary_clean() {
+    fn assert_clean(label: &str, text: &str) {
+        let lowered = text.to_ascii_lowercase();
+        for banned in ["task_id", "monitor", "focus"] {
+            assert!(!lowered.contains(banned), "{label} leaks `{banned}` into agent-facing copy: {text}");
+        }
+        let re = regex::Regex::new(r"(?i)\btasks?\b").expect("static pattern");
+        assert!(!re.is_match(text), "{label} leaks the internal `task` concept into agent-facing copy: {text}");
+    }
+
+    let t0 = Instant::now();
+    let mut router = BgWakeRouter::new();
+    let snaps =
+        [done("bg_aaaa1111", "cargo test", t0), snap_stopped("bg_bbbb2222", "npm test", "pkill -f npm test", t0)];
+    let wake = router.take_wake(t0 + BG_WAKE_QUIET, &snaps, BgWakeGates::idle()).expect("finished commands owe a wake");
+    assert_clean("wake notice", &wake.notice);
+    assert_clean("wake input", &wake.input);
+
+    let mut router = BgWakeRouter::new();
+    let notes = router.take_stop_notes(&snaps);
+    assert_eq!(notes.len(), 1, "the attributed stop owes a note");
+    assert_clean("stop note", &notes[0]);
+    assert!(notes[0].contains("stopped by"), "the note names the kill: {}", notes[0]);
 }

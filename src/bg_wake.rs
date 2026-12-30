@@ -139,7 +139,8 @@ pub struct BgTaskState {
     /// the output exceeded the wake tail budget. Named in the wake so the
     /// agent can `Read` the complete output without a ToolOutput round-trip.
     pub output_spill: Option<String>,
-    /// Whether `TaskOutput` already returned this task's terminal output.
+    /// Whether the registry entry was already marked consumed (GC trigger;
+    /// bookkeeping only — no query tool exists on the agent's face anymore).
     /// Consumed tasks say so in the listing — the tail *is* the report source.
     pub consumed: bool,
     /// Reported-at-most-once bookkeeping (issue #29): flipped *before* the
@@ -387,22 +388,23 @@ fn short_command(command: &str) -> String {
 
 /// Notification + synthetic input for one background wake.
 ///
-/// Each listing carries its task's output tail (UTF-8-safe, ≤2KB/task and
-/// ≤8KB/wake) so the agent can report even when `TaskOutput` can no longer
-/// fetch the entry (consumed by an earlier fetch, or GC'd past the fallback
-/// TTL). Consumed tasks say so — the tail *is* the report source there.
+/// Each listing carries its run's output tail (UTF-8-safe, ≤2KB/command and
+/// ≤8KB/wake) so the agent can report from the wake alone — the tail *is*
+/// the report source. Vocabulary discipline (坑 #2): the agent reads
+/// "background command" and the command string as the handle; registry ids
+/// are bookkeeping and never ride this face.
 fn compose_wake(items: &[&BgTaskState]) -> BgWake {
     let n = items.len();
-    let notice = format!("{n} background task(s) finished; waking the agent to report");
+    let notice = format!("{n} background command(s) finished; waking the agent to report");
     let per_task = MAX_TAIL_PER_TASK.min(MAX_TAIL_PER_WAKE / n.max(1));
     let listing = items
         .iter()
         .map(|t| {
-            let head = format!("- {}: `{}` ({})", t.id, short_command(&t.command), status_desc(&t.status, t.exit_code));
+            let head = format!("- `{}` ({})", short_command(&t.command), status_desc(&t.status, t.exit_code));
             let full_output =
                 t.output_spill.as_ref().map(|path| format!("\n  full output: {path}")).unwrap_or_default();
             let tail = tail_utf8(&t.output_tail, per_task);
-            let consumed_note = if t.consumed { " (output already consumed by Task)" } else { "" };
+            let consumed_note = if t.consumed { " (output already fetched)" } else { "" };
             if tail.is_empty() {
                 format!("{head}{full_output}\n  (no output{consumed_note})")
             } else {
@@ -412,26 +414,27 @@ fn compose_wake(items: &[&BgTaskState]) -> BgWake {
         .collect::<Vec<_>>()
         .join("\n");
     let input = format!(
-        "[System notice] Background tasks you started have finished ({n}):\n{listing}\n\n\
+        "[System notice] Background commands you started have finished ({n}):\n{listing}\n\n\
          If you stopped any of these yourself (a kill/pkill you ran), do NOT report those — \
          one short line at most. For the rest, report to the user first, summarizing from \
          the output tails above. If you need complete output, Read the full-output path above \
-         when present; otherwise call Task(action=\"output\", task_id=<id>) (the task is finished, \
-         so wait=false is enough; if it was reclaimed you get not_found, so trust the tail). \
+         when present; otherwise trust the output tails above. \
          Do not re-run these commands."
     );
     BgWake { notice, input }
 }
 
 /// One-line transcript note for an agent-attributed stop. Names the victim
-/// and the kill so a mis-aimed pkill stays visible without a report turn.
+/// command and the kill so a mis-aimed pkill stays visible without a report
+/// turn. Vocabulary discipline (坑 #2): "background command", never registry
+/// ids.
 fn compose_stop_note(t: &BgTaskState) -> String {
     let by = t
         .stopped_by
         .as_deref()
         .map(|c| format!("your `{}`", short_command(c)))
         .unwrap_or_else(|| "your kill command".to_string());
-    format!("- {}: `{}` stopped by {} (expected — no report)", t.id, short_command(&t.command), by)
+    format!("- `{}` stopped by {} (expected — no report)", short_command(&t.command), by)
 }
 
 /// Bounded background tasks whose completion will still wake the run — the
