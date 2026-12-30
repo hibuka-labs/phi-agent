@@ -48,7 +48,7 @@ fn consumed_path(session_dir: &Path) -> PathBuf {
 }
 
 /// Append one record per child. The exit path calls this before the kill
-/// (先留痕再杀 — capture must not race teardown).
+/// (record before the kill — capture must not race teardown).
 pub fn write_lost_children(session_dir: &Path, children: &[LostChild]) -> std::io::Result<()> {
     if children.is_empty() {
         return Ok(());
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn exit_records_every_child_and_resume_discloses_them_once() {
-        // Cards: 出口留痕 / resume 披露 / 幂等消费 (design §5).
+        // Cards: exit record / resume disclosure / idempotent consume (design §5).
         let dir = tempfile::tempdir().unwrap();
         write_lost_children(dir.path(), &[child("root/a", 3), child("root/b", 7)]).unwrap();
         let msg = disclosure_message(dir.path()).expect("the losses are disclosed once");
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn a_session_without_records_discloses_nothing() {
-        // Card: 旧会话空披露 — no guessing, no backfill.
+        // Card: empty disclosure for old sessions — no guessing, no backfill.
         let dir = tempfile::tempdir().unwrap();
         assert!(disclosure_message(dir.path()).is_none());
     }
