@@ -6,6 +6,10 @@
 //! the user waits on a report that can no longer arrive. No guessing, no
 //! backfill: a session without this file discloses nothing (the records only
 //! exist because an exit observed real losses).
+//!
+//! P1: each record may carry a `residual` — the child's work trail as the
+//! parent observed it — so the disclosure says what the child was doing,
+//! not only that it died.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -15,6 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use agent_base::ChatMessage;
 
+/// Per-child residual budget inside a record (design §3.1: ≤4KB). The
+/// disclosure is a message, not a transcript dump.
+pub const RESIDUAL_MAX_CHARS: usize = 4 * 1024;
+
 /// One sub-agent that died at exit without reporting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LostChild {
@@ -22,8 +30,12 @@ pub struct LostChild {
     pub name: String,
     /// Last observed status. P0 captures the in-flight set only (`running`).
     pub status: String,
-    /// Tool calls observed before the exit (P1 residual input).
+    /// Tool calls observed before the exit.
     pub tool_calls: usize,
+    /// P1 residual: the work trail summary (what it was doing), bounded at
+    /// [`RESIDUAL_MAX_CHARS`] by the capture side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual: Option<String>,
 }
 
 /// `lost_children.jsonl` — one JSON record per line, appended across exits.
@@ -41,9 +53,13 @@ pub fn write_lost_children(session_dir: &Path, children: &[LostChild]) -> std::i
     if children.is_empty() {
         return Ok(());
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(lost_children_path(session_dir))?;
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(lost_children_path(session_dir))?;
     for child in children {
-        let line = serde_json::to_string(child).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let line = serde_json::to_string(child)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         writeln!(f, "{line}")?;
     }
     Ok(())
@@ -64,18 +80,36 @@ pub fn take_lost_children(session_dir: &Path) -> Option<Vec<LostChild>> {
         }
     }
     let _ = fs::rename(lost_children_path(session_dir), consumed_path(session_dir));
-    if by_name.is_empty() { None } else { Some(by_name) }
+    if by_name.is_empty() {
+        None
+    } else {
+        Some(by_name)
+    }
 }
 
 /// The notice body (design §3.3). Wording pinned by test: it says "never
 /// reported" and never "done" — a lost child must not read as finished.
+/// Residual text is quoted work content (marked `residual:`), not the frame.
 pub fn disclosure_notice(children: &[LostChild]) -> String {
     let mut notice = format!(
         "[System notice] {} sub-agent(s) from a previous run never reported (killed at exit):\n",
         children.len()
     );
     for child in children {
-        notice.push_str(&format!("- {} (was {})\n", child.name, child.status));
+        notice.push_str(&format!(
+            "- {} (was {}, {} tool calls)\n",
+            child.name, child.status, child.tool_calls
+        ));
+        if let Some(residual) = &child.residual {
+            // Indent continuations so the residual reads as one block quote.
+            for (i, line) in residual.lines().enumerate() {
+                if i == 0 {
+                    notice.push_str(&format!("  residual: {line}\n"));
+                } else {
+                    notice.push_str(&format!("  {line}\n"));
+                }
+            }
+        }
     }
     notice.push_str(
         "Do not wait for them: their reports can no longer arrive. Work from what already exists here, or re-dispatch.",
@@ -95,7 +129,12 @@ mod tests {
     use super::*;
 
     fn child(name: &str, tool_calls: usize) -> LostChild {
-        LostChild { name: name.to_string(), status: "running".to_string(), tool_calls }
+        LostChild {
+            name: name.to_string(),
+            status: "running".to_string(),
+            tool_calls,
+            residual: None,
+        }
     }
 
     #[test]
@@ -109,9 +148,12 @@ mod tests {
         };
         assert!(*synthetic, "machine words must carry the synthetic flag");
         assert!(content.contains("2 sub-agent(s)"), "{content}");
-        assert!(content.contains("- root/a (was running)"), "{content}");
-        assert!(content.contains("- root/b (was running)"), "{content}");
-        assert!(disclosure_message(dir.path()).is_none(), "a second resume must not repeat the disclosure");
+        assert!(content.contains("- root/a (was running, 3 tool calls)"), "{content}");
+        assert!(content.contains("- root/b (was running, 7 tool calls)"), "{content}");
+        assert!(
+            disclosure_message(dir.path()).is_none(),
+            "a second resume must not repeat the disclosure"
+        );
     }
 
     #[test]
@@ -144,9 +186,39 @@ mod tests {
 
     #[test]
     fn the_notice_never_reads_as_finished() {
-        // Pit #2: a lost child must not read as done.
+        // Pit #2: the frame must not read as done (residual quotes are work
+        // content under the residual: marker — the frame is what this pins).
         let notice = disclosure_notice(&[child("root/a", 1)]);
         assert!(notice.contains("never reported"), "{notice}");
         assert!(!notice.contains("done"), "{notice}");
+    }
+
+    #[test]
+    fn residuals_ride_the_disclosure_as_quoted_work() {
+        // P1: the disclosure says what the child was doing, not only that it
+        // died. Multi-line residuals stay one indented block.
+        let mut c = child("root/a", 5);
+        c.residual = Some("Read: code-intel/src/lib.rs\nBash: cargo test".to_string());
+        let notice = disclosure_notice(&[c]);
+        assert!(notice.contains("  residual: Read: code-intel/src/lib.rs"), "{notice}");
+        assert!(notice.contains("  Bash: cargo test"), "{notice}");
+    }
+
+    #[test]
+    fn residual_round_trips_and_old_records_still_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = child("root/a", 5);
+        c.residual = Some("was reading lsp/".to_string());
+        write_lost_children(dir.path(), &[c]).unwrap();
+        let got = take_lost_children(dir.path()).unwrap();
+        assert_eq!(got[0].residual.as_deref(), Some("was reading lsp/"));
+        // A P0-era record (no residual field) must still parse.
+        std::fs::write(
+            lost_children_path(dir.path()),
+            "{\"name\":\"root/b\",\"status\":\"running\",\"tool_calls\":2}\n",
+        )
+        .unwrap();
+        let got = take_lost_children(dir.path()).unwrap();
+        assert_eq!(got[0].residual, None);
     }
 }
