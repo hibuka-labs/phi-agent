@@ -445,7 +445,7 @@ mod tests {
         });
 
         assert!(tools.contains(&"Agent".to_string()), "expected Agent aggregate tool");
-        // followup_task is deprecated and dropped from the factory (agent-works
+        // followup_task is retired and gone from the factory (agent-works
         // §8.3); its trigger semantics now live in Agent(action="send", trigger=true).
         assert!(!tools.contains(&"followup_task".to_string()), "followup_task must not be registered");
         // wait_agent was removed with the result-push model (agent-works §8.3):
