@@ -43,6 +43,10 @@ pub use agent_base::{
     shared_session_ids,
 };
 
+/// Text-channel leak sanitizers (re-exported for persistence/display layers:
+/// scrub the model's unparsed tool-call markup before it reaches the model's
+/// context or the transcript).
+pub use agent_base::{is_pure_markup, strip_call_markup};
 // Token-budget window strategy — a pure strategy in agent-works (agent-base
 // stays strategy-free: contract + primitives only).
 pub use agent_works::AgentBuilder;
