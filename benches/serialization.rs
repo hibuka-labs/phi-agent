@@ -20,6 +20,7 @@ fn make_tool_start_event(sid: &SessionId) -> RuntimeEvent {
         args_json: r#"{"path":"/src/main.rs","offset":0,"limit":500}"#.into(),
         agent_id: None,
         trace_id: None,
+        at_ms: None,
     }
 }
 
@@ -32,6 +33,9 @@ fn make_tool_finish_event(sid: &SessionId) -> RuntimeEvent {
         trace_id: None,
         denied: false,
         details: None,
+        at_ms: None,
+        duration_ms: None,
+        status: None,
     }
 }
 
@@ -79,6 +83,7 @@ fn bench_jsonl_bulk(c: &mut Criterion) {
                     args_json: format!(r#"{{"query":"pattern {}"}}"#, i),
                     agent_id: None,
                     trace_id: None,
+                    at_ms: None,
                 },
                 RuntimeEvent::ActionFinished {
                     session_id: sid.clone(),
@@ -88,6 +93,9 @@ fn bench_jsonl_bulk(c: &mut Criterion) {
                     trace_id: None,
                     denied: false,
                     details: None,
+                    at_ms: None,
+                    duration_ms: None,
+                    status: None,
                 },
             ]
         })

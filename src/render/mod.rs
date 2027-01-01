@@ -187,6 +187,7 @@ mod tests {
                 args_json: "{}".into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             },
             RuntimeEvent::ActionFinished {
                 session_id: sid.clone(),
@@ -196,6 +197,9 @@ mod tests {
                 trace_id: None,
                 denied: false,
                 details: None,
+                at_ms: None,
+                duration_ms: None,
+                status: None,
             },
             RuntimeEvent::UserEvent {
                 session_id: sid.clone(),

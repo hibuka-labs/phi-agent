@@ -125,17 +125,30 @@ pub fn event_to_value(event: &RuntimeEvent) -> serde_json::Value {
             // rendered) so the turn log can explain a silent window.
             serde_json::json!({"type": "tool_call_draft", "tool": name, "args_len": args_len, "count": count})
         },
-        RuntimeEvent::ActionStarted { tool_name, args_json, .. } => {
+        RuntimeEvent::ActionStarted { tool_name, args_json, at_ms, .. } => {
             let args: serde_json::Value = serde_json::from_str(args_json).unwrap_or(serde_json::Value::Null);
             let mut value = serde_json::json!({"type": "tool_call_started", "tool": tool_name, "args": args});
             let args = value["args"].clone();
             for (key, field) in purpose_audit_fields(&args) {
                 value[key] = field;
             }
+            if let Some(ms) = at_ms {
+                value["timestamp"] = ts_rfc3339(*ms);
+            }
             value
         },
-        RuntimeEvent::ActionFinished { tool_name, summary, denied, .. } => {
-            serde_json::json!({"type": "tool_call_finished", "tool": tool_name, "summary": summary, "denied": denied})
+        RuntimeEvent::ActionFinished { tool_name, summary, denied, at_ms, duration_ms, status, .. } => {
+            let mut value = serde_json::json!({"type": "tool_call_finished", "tool": tool_name, "summary": summary, "denied": denied});
+            if let Some(ms) = at_ms {
+                value["timestamp"] = ts_rfc3339(*ms);
+            }
+            if let Some(ms) = duration_ms {
+                value["duration_ms"] = serde_json::json!(ms);
+            }
+            if let Some(s) = status {
+                value["status"] = serde_json::Value::String(s.clone());
+            }
+            value
         },
         RuntimeEvent::AwaitingApproval { request, .. } => {
             serde_json::json!({"type": "approval_request", "title": request.title, "message": request.message})
@@ -196,6 +209,14 @@ const PURPOSE_AUDIT_MAX_CHARS: usize = 200;
 /// call-level `purpose`, else the first cell's `purpose` (code_cell's merged
 /// face, `intent` as its legacy alias) — the audit follows the label, not its
 /// slot.
+/// Unix ms → RFC 3339 for the turn log's `timestamp` key (the meta line's
+/// vocabulary).
+fn ts_rfc3339(ms: u64) -> serde_json::Value {
+    chrono::DateTime::from_timestamp_millis(ms as i64)
+        .map(|t| serde_json::Value::String(t.to_rfc3339()))
+        .unwrap_or(serde_json::Value::Null)
+}
+
 fn purpose_audit_fields(args: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
     let declared = args.get("purpose").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).or_else(|| {
         let first = args.get("cells")?.as_array()?.first()?;
@@ -264,6 +285,7 @@ mod tests {
             args_json: r#"{"cmd":"ls"}"#.into(),
             agent_id: None,
             trace_id: None,
+            at_ms: None,
         });
         assert_eq!(v["type"], "tool_call_started");
         assert_eq!(v["tool"], "shell");
@@ -280,6 +302,7 @@ mod tests {
             args_json: r#"{"path":"a.rs","purpose":"fix the typo"}"#.into(),
             agent_id: None,
             trace_id: None,
+            at_ms: None,
         });
         assert_eq!(v["purpose"], "fix the typo");
         assert!(
@@ -297,6 +320,7 @@ mod tests {
                 args_json: args_json.into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             });
             assert_eq!(v["purpose_missing"], true, "{args_json} must flag missing");
             assert_eq!(v["purpose"], serde_json::Value::Null);
@@ -318,6 +342,7 @@ mod tests {
                 args_json: args_json.into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             });
             assert_eq!(v["purpose"], "extract the timeline", "{args_json}");
             assert!(v.get("purpose_missing").is_none(), "{args_json}: {v}");
@@ -334,12 +359,44 @@ mod tests {
             args_json: args_json.clone(),
             agent_id: None,
             trace_id: None,
+            at_ms: None,
         });
         assert_eq!(v["purpose"].as_str().unwrap().chars().count(), 200, "the audit field stores the first 200 chars");
         assert_eq!(v["purpose_overlong"], true);
         // The model's own history is not rewritten — the full purpose stays
         // in args (改写即造假).
         assert_eq!(v["args"]["purpose"].as_str().unwrap().chars().count(), 300, "args must keep the full purpose");
+    }
+
+    #[test]
+    fn tool_events_serialize_timing() {
+        let started = RuntimeEvent::ActionStarted {
+            session_id: session_id(),
+            tool_name: "code_cell".into(),
+            args_json: "{}".into(),
+            agent_id: None,
+            trace_id: None,
+            at_ms: Some(1_798_765_272_232),
+        };
+        let v = event_to_value(&started);
+        assert!(v["timestamp"].as_str().unwrap().starts_with("2027-01-01"), "{v}");
+
+        let finished = RuntimeEvent::ActionFinished {
+            session_id: session_id(),
+            tool_name: "code_cell".into(),
+            summary: "done".into(),
+            agent_id: None,
+            trace_id: None,
+            denied: false,
+            details: None,
+            at_ms: Some(1_798_765_272_999),
+            duration_ms: Some(767),
+            status: Some("ok".into()),
+        };
+        let v = event_to_value(&finished);
+        assert_eq!(v["duration_ms"], 767);
+        assert_eq!(v["status"], "ok");
+        assert!(v["timestamp"].as_str().is_some());
     }
 
     #[test]
@@ -352,6 +409,9 @@ mod tests {
             trace_id: None,
             denied: false,
             details: None,
+            at_ms: None,
+            duration_ms: None,
+            status: None,
         });
         assert_eq!(v["type"], "tool_call_finished");
         assert_eq!(v["summary"], "done");
@@ -419,6 +479,7 @@ mod tests {
                 args_json: "{}".into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             },
             RuntimeEvent::ActionFinished {
                 session_id: session_id(),
@@ -428,6 +489,9 @@ mod tests {
                 trace_id: None,
                 denied: false,
                 details: None,
+                at_ms: None,
+                duration_ms: None,
+                status: None,
             },
             RuntimeEvent::RunFinished { session_id: session_id(), agent_id: None, trace_id: None },
             RuntimeEvent::RunCancelled { session_id: session_id(), agent_id: None, trace_id: None },

@@ -33,6 +33,7 @@ fn main() -> anyhow::Result<()> {
             args_json: r#"{"cmd":"ls"}"#.into(),
             agent_id: None,
             trace_id: None,
+            at_ms: None,
         },
         phi_agent::RuntimeEvent::ActionFinished {
             session_id: session_id.clone(),
@@ -42,6 +43,9 @@ fn main() -> anyhow::Result<()> {
             trace_id: None,
             denied: false,
             details: None,
+            at_ms: None,
+            duration_ms: None,
+            status: None,
         },
         phi_agent::RuntimeEvent::TextDelta {
             session_id: session_id.clone(),

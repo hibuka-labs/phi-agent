@@ -462,6 +462,7 @@ mod tests {
                 args_json: r#"{"path":"/tmp/a.txt"}"#.into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             },
         );
         assert!(out.contains("read_file"));
@@ -480,6 +481,7 @@ mod tests {
                 args_json: r#"{"path":"/tmp/a.txt"}"#.into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             },
         );
         assert!(out.contains("read_file"));
@@ -500,6 +502,9 @@ mod tests {
                 trace_id: None,
                 denied: false,
                 details: None,
+                at_ms: None,
+                duration_ms: None,
+                status: None,
             },
         );
         assert!(out.contains("file contents here"));
@@ -520,6 +525,9 @@ mod tests {
                 trace_id: None,
                 denied: false,
                 details: None,
+                at_ms: None,
+                duration_ms: None,
+                status: None,
             },
         );
         assert!(!out.contains(&long));
@@ -820,6 +828,7 @@ mod tests {
                     args_json: "{}".into(),
                     agent_id: None,
                     trace_id: None,
+                    at_ms: None,
                 },
                 RuntimeEvent::ActionStarted {
                     session_id: session_id(),
@@ -827,6 +836,7 @@ mod tests {
                     args_json: "{}".into(),
                     agent_id: None,
                     trace_id: None,
+                    at_ms: None,
                 },
                 RuntimeEvent::ActionStarted {
                     session_id: session_id(),
@@ -834,6 +844,7 @@ mod tests {
                     args_json: "{}".into(),
                     agent_id: None,
                     trace_id: None,
+                    at_ms: None,
                 },
             ],
         );
@@ -851,6 +862,7 @@ mod tests {
                 args_json: "{}".into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             })
             .unwrap();
             r.finish_turn().unwrap();
@@ -924,6 +936,7 @@ mod tests {
                 args_json: r#"{"q":"test"}"#.into(),
                 agent_id: Some("root/worker".into()),
                 trace_id: None,
+                at_ms: None,
             },
         );
         assert!(out.contains("[root/worker]"));

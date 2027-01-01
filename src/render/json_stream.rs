@@ -236,6 +236,7 @@ mod tests {
             args_json: r#"{"cmd":"ls"}"#.into(),
             agent_id: None,
             trace_id: None,
+            at_ms: None,
         });
         let v: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(v["type"], "tool_call_started");
@@ -253,6 +254,9 @@ mod tests {
             trace_id: None,
             denied: false,
             details: None,
+            at_ms: None,
+            duration_ms: None,
+            status: None,
         });
         let v: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(v["type"], "tool_call_finished");
@@ -356,6 +360,7 @@ mod tests {
                 args_json: "{}".into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             },
             RuntimeEvent::ActionStarted {
                 session_id: session_id(),
@@ -363,6 +368,7 @@ mod tests {
                 args_json: "{}".into(),
                 agent_id: None,
                 trace_id: None,
+                at_ms: None,
             },
         ]);
         let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
@@ -404,6 +410,7 @@ mod tests {
             args_json: r#"{"cmd":"ls"}"#.into(),
             agent_id: Some("root/worker".into()),
             trace_id: None,
+            at_ms: None,
         });
         let v: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(v["type"], "tool_call_started");
