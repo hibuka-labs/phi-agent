@@ -90,12 +90,19 @@ pub use bg_wake::{BgWake, BgWakeGates, BgWakeRouter, tasks_awaiting_wake};
 pub use watchdog::{WatchdogMode, WatchdogService};
 
 // ── Persistent auto-memory (Phase 9b, feature-gated) ──
-/// Memory configuration for persistent auto-memory: consumer-injected policy
-/// (storage root, index filename, prompt template). Hand it to
-/// `AgentBuilder::memory_config` to register the four `memory_*` tools and
-/// append the MEMORY.md index snapshot + tool guidance to the system prompt.
+/// Persistent auto-memory: `MemoryConfig` is the consumer-injected policy
+/// (storage root, index filename, prompt template) handed to
+/// `AgentBuilder::memory_config`; `MemoryStore`, `Scenario`, `MemoryLimits`,
+/// `GcReport` and `ThresholdState` are the handles a product's maintenance
+/// surface needs (e.g. a `/memory` command running `gc(true)` and rendering
+/// health stats). `MemoryMetrics` / `MetricsSnapshot` are the §11
+/// observability counters (`/memory` tail + session metrics); `Scope` /
+/// `parse_scope` feed `Scenario::search` (the product's own recall surface).
 #[cfg(feature = "memory")]
-pub use agent_works::memory::MemoryConfig;
+pub use agent_works::memory::{
+    GcReport, MemoryConfig, MemoryLimits, MemoryMetrics, MemoryStore, MetricsSnapshot, Scenario, Scope, ThresholdState,
+    parse_scope,
+};
 
 // ── Framework pass-through (facade completion) ──
 // These are the remaining types a product needs to name directly, so its
